@@ -1,5 +1,8 @@
 # Touch 'N' Stars
 
+## 1.6.4.1
+- Raw image region statistics take the region as fractions of the frame (#131): `fx`, `fy`, `fw`, `fh` (left, top, width, height, 0..1) replace `x`, `y`, `w`, `h` in pixels. The plugin maps them to full-resolution pixels, so a client only needs the size of the image it displays; the reply's `region` reports the pixel rectangle that was measured. A 1.6.4.0 plugin answers the new parameters with `400 invalid-region`. Thanks to @mjm1138!
+
 ## 1.6.4.0
 - fix(phd2): `set-algo-param` sends the value unchanged instead of adding 0.001, so 100 % weights can be set again (#116)
 - fix(flats): the SkyFlat constructor is picked at runtime, so flat runs (all modes) work again on NINA 3.3 instead of failing with `MissingMethodException`
