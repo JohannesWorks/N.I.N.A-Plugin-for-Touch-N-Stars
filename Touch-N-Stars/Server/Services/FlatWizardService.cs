@@ -652,18 +652,16 @@ public static class FlatWizardService
         }
     }
 
-    private static void ApplyFilter(NINA.Sequencer.SequenceItem.FilterWheel.SwitchFilter switchItem, FilterInfo filter)
+    internal static void ApplyFilter(NINA.Sequencer.SequenceItem.FilterWheel.SwitchFilter switchItem, FilterInfo filter)
     {
         if (filter != null)
         {
             switchItem.Filter = filter;
             return;
         }
-#if PINS
-        // PINS' SwitchFilter only keeps the current filter for exactly this marker; a null
+        // SwitchFilter only keeps the current filter for exactly this marker; a null
         // ComboBoxText resolves to position 0 when it executes.
         switchItem.ComboBoxText = NullFilter.Instance.Name;
-#endif
     }
 
     /// <summary>
