@@ -1,0 +1,27 @@
+using System;
+using System.Collections.Generic;
+using NINA.Equipment.Equipment.MyCamera;
+using NINA.Equipment.Interfaces.Mediator;
+
+namespace TouchNStars.Server.V3.Platform;
+
+/// <summary>What differs between NINA and PINS; this is the PINS side.</summary>
+internal static class V3Platform
+{
+    /// <summary>The features a client may offer on this rig.</summary>
+    public static readonly IReadOnlyDictionary<string, bool> Capabilities = new Dictionary<string, bool>
+    {
+        // IAdvancedGuider and IGuideCameraMediator, which PINS always exports to plugins
+        ["nativeGuider"] = true,
+        ["guideCamera"] = true
+    };
+
+    public static bool? TempChangeRunning(ICameraMediator camera) => camera.TempChangeRunning;
+
+    /// <summary>
+    /// As the ninaAPI for PINS has it: 1 °C is what NINA's cooling counts as reached, and during a ramp the set point
+    /// moves along with the temperature, so being close to it means nothing.
+    /// </summary>
+    public static bool AtTargetTemp(CameraInfo info, bool? tempChangeRunning) =>
+        info.CoolerOn && tempChangeRunning != true && Math.Abs(info.Temperature - info.TemperatureSetPoint) <= 1;
+}

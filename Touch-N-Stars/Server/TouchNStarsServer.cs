@@ -13,12 +13,14 @@ using System.Threading.Tasks;
 using System.Text;
 using TouchNStars.Server.Controllers;
 using TouchNStars.Server.Services;
+using TouchNStars.Server.V3;
 
 namespace TouchNStars.Server {
     public class TouchNStarsServer {
         private Thread serverThread;
         private CancellationTokenSource apiToken;
         public WebServer WebServer;
+        private V3Server v3;
 
         private readonly List<string> appEndPoints = ["equipment", "camera", "autofocus", "mount", "guider", "sequence", "settings", "seq-mon", "flat", "dome", "logs", "switch", "flats", "stellarium", "settings", "rotator", "filterwheel", "bahtinov", "plugin1", "plugin2", "plugin3", "plugin4", "plugin5", "plugin6", "plugin7", "plugin8", "plugin9", "plugin10", "plugin11", "plugin12", "plugin13", "plugin14", "plugin15", "plugin16", "plugin17", "plugin18", "plugin19", "plugin20", "plugin21", "plugin22", "plugin23", "plugin24", "plugin25", "plugin26", "plugin27", "plugin28", "plugin29", "plugin30", "plugin31", "plugin32", "plugin33", "plugin34", "plugin35", "plugin36", "plugin37", "plugin38", "plugin39", "plugin40", "plugin41", "plugin42", "plugin43", "plugin44", "plugin45", "plugin46", "plugin47", "plugin48", "plugin49", "plugin50", "plugin51", "plugin52", "plugin53", "plugin54", "plugin55", "plugin56", "plugin57", "plugin58", "plugin59"];
 
@@ -42,6 +44,8 @@ namespace TouchNStars.Server {
             foreach (string endPoint in appEndPoints) {
                 WebServer = WebServer.WithModule(new RedirectModule("/" + endPoint, "/")); // redirect all reloads of the app to the root
             }
+            v3 = new V3Server(TouchNStars.Mediators.Camera);
+            WebServer = v3.AddModules(WebServer); // /api/v3 and /ws/events; before "/api"
             WebServer = WebServer.WithWebApi("/api", m => m
                 .WithController<AutofocusController>()   // Autofocus control
                 .WithController<DialogController>()      // Dialog endpoints
@@ -124,6 +128,7 @@ namespace TouchNStars.Server {
                         Name = "Touch-N-Stars API Thread"
                     };
                     serverThread.Start();
+                    StartV3();
 #if PINS
                     Services.Alarm.PinsAlarmService.Instance.Start();
 #endif
@@ -141,6 +146,16 @@ namespace TouchNStars.Server {
             }
         }
 
+        // On its own: nothing starts it again later, so a failure of the other services must not keep the v3 topics
+        // empty, and the other way round.
+        private void StartV3() {
+            try {
+                v3.Start();
+            } catch (Exception ex) {
+                Logger.Error($"failed to start the v3 state: {ex}");
+            }
+        }
+
         public void Stop() {
             try {
 #if PINS
@@ -148,6 +163,8 @@ namespace TouchNStars.Server {
                 InternalGuiderService.Instance.StopWatching();
 #endif
                 FlatTargetNameService.Stop();
+                v3?.Dispose();
+                v3 = null;
                 apiToken?.Cancel();
                 foreach (HipsSurveyService survey in HipsSurveyService.All) {
                     survey.CancelDownload();
