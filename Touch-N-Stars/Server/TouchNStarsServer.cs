@@ -46,7 +46,9 @@ namespace TouchNStars.Server {
                 .WithController<AutofocusController>()   // Autofocus control
                 .WithController<DialogController>()      // Dialog endpoints
                 .WithController<PHD2Controller>()        // PHD2 guiding endpoints
+#if PINS
                 .WithController<InternalGuiderController>() // pins internal guider (IAdvancedGuider) endpoints
+#endif
                 .WithController<TelescopiusController>() // Telescopius PIAAPI proxy
                 .WithController<MessageBoxController>()  // TNS MessageBox management
                 .WithController<SystemController>()      // System control (shutdown/restart)
@@ -55,21 +57,29 @@ namespace TouchNStars.Server {
                 .WithController<TargetSearchController>() // NGC search and target pictures
                 .WithController<FramingController>()     // Framing Assistant control
                 .WithController<MetricsController>()     // System metrics
+#if PINS
                 .WithController<LuckyCaptureController>() // Native planetary capture via public broker
+#endif
                 .WithController<UtilityController>()    // Logs, version, api-port
                 .WithController<BahtinovController>()    // Bahtinov mask analysis
+#if PINS
                 .WithController<INDIController>()        // INDI driver management
+#endif
                 .WithController<HocusFocusController>()  // HocusFocus plugin integration
                 .WithController<HocusFocusOptimizerController>() // HocusFocus star detection optimizer
                 .WithController<TPPAController>()        // TPPA / PolarAlignment plugin integration
+#if PINS
                 .WithController<PinsController>()        // PINS device management
                 .WithController<PinsAlarmController>()   // PINS alarm (beep on critical events)
+#endif
                 .WithController<SequenceController>()    // Sequence item discovery and management
                 .WithController<TenMicronController>()   // 10micron model builder integration
                 .WithController<LocationController>()    // Profile & mount site location
                 .WithController<ProfileController>()     // NINA profile management
                 .WithController<MountController>()       // Mount tracking rate control
+#if PINS
                 .WithController<OnStepXController>()     // pins' native OnStepX mount settings
+#endif
                 .WithController<GuiderShiftController>() // Guider shift rate (comet tracking)
                 .WithController<FlatDeviceController>()  // Flat device multi-filter capture
                 .WithController<FilterOffsetController>() // DarksCustoms filter offset calculator
@@ -83,10 +93,14 @@ namespace TouchNStars.Server {
                 .WithController<HipsSurveyController>()  // Atlas survey downloads (DSS, NSNS)
                 .WithController<NightSummaryController>()
                 .WithController<GroundStationController>()
+#if PINS
                 .WithController<ConeErrorController>()  // Cone error measurement wizard
+#endif
                 .WithController<SecureObservatoryController>()); // End of night shutdown and preflight checks
+#if PINS
             WebServer = WebServer.WithModule(new MountControlSocket("/ws/mount-control")); // Manual (press-hold) mount slewing, INDI-direct
             WebServer = WebServer.WithModule(new InternalGuiderSocket("/ws/internal-guider")); // Live feed of the pins internal guider
+#endif
             WebServer = WebServer.WithStaticFolder(
                 StellariumLandscapeService.UserLandscapesRoute,
                 userLandscapesDir,
@@ -110,13 +124,17 @@ namespace TouchNStars.Server {
                         Name = "Touch-N-Stars API Thread"
                     };
                     serverThread.Start();
+#if PINS
                     Services.Alarm.PinsAlarmService.Instance.Start();
+#endif
                     BackgroundWorker.MonitorLogForEvents();
                     BackgroundWorker.MonitorLastAF();
                     AutofocusWatcher.Start();
                     FlatTargetNameService.Start();
                     FilterOffsetController.RecoverInterruptedRun();
+#if PINS
                     ConeError.Session.ConeErrorService.Instance.WarnAboutOpenRestore();
+#endif
                 }
             } catch (Exception ex) {
                 Logger.Error($"failed to start web server: {ex}");
@@ -125,9 +143,11 @@ namespace TouchNStars.Server {
 
         public void Stop() {
             try {
+#if PINS
                 Services.Alarm.PinsAlarmService.Instance.Stop();
-                FlatTargetNameService.Stop();
                 InternalGuiderService.Instance.StopWatching();
+#endif
+                FlatTargetNameService.Stop();
                 apiToken?.Cancel();
                 foreach (HipsSurveyService survey in HipsSurveyService.All) {
                     survey.CancelDownload();

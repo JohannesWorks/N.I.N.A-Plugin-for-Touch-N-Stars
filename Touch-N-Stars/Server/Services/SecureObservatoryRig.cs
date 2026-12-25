@@ -2,10 +2,10 @@ using NINA.Core.Utility;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Sequencer.Interfaces.Mediator;
-using TouchNStars.ConeError.Session;
 using TouchNStars.Server.Controllers;
 using TouchNStars.Server.Infrastructure;
 #if PINS
+using TouchNStars.ConeError.Session;
 using NINA.Equipment.Equipment.MyGuider.Advanced;
 #endif
 using System;
@@ -110,9 +110,10 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
             new("filter offset calibration", () => FilterOffsetController.IsCalculationRunning, () => { FilterOffsetController.RequestStop(); return Task.CompletedTask; }),
             new("autofocus", AutofocusController.IsAutofocusRunning, AutofocusController.CancelAutofocusAsync),
             new("flats", () => FlatWizardService.IsRunning, () => { FlatWizardService.Stop(); return Task.CompletedTask; }),
-            new("cone error measurement", () => ConeErrorService.Instance.IsActive, () => { ConeErrorService.Instance.Abort(); return Task.CompletedTask; }),
         };
 #if PINS
+        activities.Add(new("cone error measurement", () => ConeErrorService.Instance.IsActive,
+            () => { ConeErrorService.Instance.Abort(); return Task.CompletedTask; }));
         // A calibration slew, or the Guiding Coach's start slew, would run alongside the park and then start guiding
         // on the parked mount; stopping guiding does not end them.
         activities.Add(new("guiding start", () => InternalGuiderService.Instance.GuidingStartInProgress,

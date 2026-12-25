@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+#if PINS
 using NINA.Equipment.Equipment.MyGuider.Advanced;
+#endif
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 
@@ -31,6 +33,7 @@ public static class InternalGuiderJson
 
     public static string Serialize(object value) => JsonConvert.SerializeObject(value, Settings);
 
+#if PINS
     /// <summary>The WebSocket envelope: { type, timestamp, payload }.</summary>
     public static string Envelope(string type, DateTime timestamp, object payload)
     {
@@ -65,6 +68,8 @@ public static class InternalGuiderJson
             starsUsed = stars?.Count(s => s != null && s.Used) ?? 0
         };
     }
+
+#endif
 
     /// <summary>Writes NaN and +/-Infinity as null for double and double? properties.</summary>
     public sealed class NonFiniteDoubleConverter : JsonConverter

@@ -1,8 +1,11 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net10.0</TargetFrameworks>
     <UsePinsSource Condition="'$(PinsRoot)' != '' or $([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Linux)))">true</UsePinsSource>
     <PinsRoot Condition="'$(UsePinsSource)' == 'true' and '$(PinsRoot)' == ''">$(MSBuildThisFileDirectory)..\..\..</PinsRoot>
+    <!-- One project, two targets: NINA 3.3 (net10.0-windows, NuGet packages) and PINS (net10.0, built
+         against its sources in PinsRoot). -->
+    <TargetFramework Condition="'$(UsePinsSource)' != 'true'">net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(UsePinsSource)' == 'true'">net10.0</TargetFramework>
     <OutputType>Library</OutputType>
     <RootNamespace>TouchNStars</RootNamespace>
     <AssemblyName>TouchNStars</AssemblyName>
@@ -15,8 +18,8 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <DefaultItemExcludes Condition="'$(UsePinsSource)' == 'true'">$(DefaultItemExcludes);**/*.xaml.cs;**/*.xaml</DefaultItemExcludes>
-    <!-- PINS builds against the NINA sources, which are ahead of the 3.1.2 packages used on Windows
-         (e.g. ISymbolBroker, sequencer expressions). Shared code checks it with #if PINS. -->
+    <!-- PINS guards code that needs types only PINS has. Some older blocks also guard API that was missing in the
+         NINA 3.1.2 packages (linked templates, user symbols, ImageSaveFailed) and is there since NINA 3.3. -->
     <DefineConstants Condition="'$(UsePinsSource)' == 'true'">$(DefineConstants);PINS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
@@ -26,8 +29,8 @@
     <PackageReference Include="Makaretu.Dns.New" Version="3.1.2" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.11" />
-    <PackageReference Condition="'$(UsePinsSource)' != 'true'" Include="NINA.Plugin" Version="3.1.2.9001" />
-    <PackageReference Condition="'$(UsePinsSource)' != 'true'" Include="NINA.WPF.Base" Version="3.1.2.9001" />
+    <PackageReference Condition="'$(UsePinsSource)' != 'true'" Include="NINA.Plugin" Version="3.3.0.1075-nightly" />
+    <PackageReference Condition="'$(UsePinsSource)' != 'true'" Include="NINA.WPF.Base" Version="3.3.0.1075-nightly" />
   </ItemGroup>
   <ItemGroup Condition="'$(UsePinsSource)' == 'true'">
     <ProjectReference Include="$(PinsRoot)\NINA.Plugin\NINA.Plugin.csproj" />
@@ -47,7 +50,41 @@
       <LastGenOutput>Settings.Designer.cs</LastGenOutput>
     </None>
   </ItemGroup>
+  <!-- Features that need types or hardware only PINS has. They are left out of the NINA build as a whole, so NINA
+       does not offer endpoints that cannot work there. Their registration is behind #if PINS in
+       TouchNStarsServer.cs and TouchNStars.cs. A new PINS-only file goes into this list. -->
   <ItemGroup>
+    <!-- INDI drivers and devices, native OnStepX mount, manual slewing -->
+    <PinsOnly Include="Server\Controllers\INDIController.cs" />
+    <PinsOnly Include="Server\Models\INDIDriver.cs" />
+    <PinsOnly Include="Server\Controllers\OnStepXController.cs" />
+    <PinsOnly Include="Server\MountControlSocket.cs" />
+    <PinsOnly Include="Server\Services\GenericMount.cs" />
+    <!-- Internal guider (IAdvancedGuider) -->
+    <PinsOnly Include="Server\Controllers\InternalGuiderController*.cs" />
+    <PinsOnly Include="Server\InternalGuiderSocket.cs" />
+    <PinsOnly Include="Server\Services\InternalGuiderRequest.cs" />
+    <PinsOnly Include="Server\Services\InternalGuiderService.cs" />
+    <PinsOnly Include="Server\Services\InternalGuiderStates.cs" />
+    <PinsOnly Include="Server\Services\CalibrationSlew.cs" />
+    <PinsOnly Include="Server\Services\GuideFrameRenderer.cs" />
+    <!-- Cone error measurement (forces the pier side through OnStepX or INDI) -->
+    <PinsOnly Include="ConeError\**\*.cs" />
+    <PinsOnly Include="Server\Controllers\ConeErrorController.cs" />
+    <!-- PINS PowerBox, weather station, lens control and the alarm on the PowerBox buzzer -->
+    <PinsOnly Include="Server\Controllers\PinsController.cs" />
+    <PinsOnly Include="Server\Controllers\PinsAlarmController.cs" />
+    <PinsOnly Include="Server\Services\PinsPowerBoxAccess.cs" />
+    <PinsOnly Include="Server\Services\Alarm\*.cs" />
+    <!-- Planetary capture through the PINS LuckyCapture plugin -->
+    <PinsOnly Include="Server\Controllers\LuckyCaptureController.cs" />
+    <!-- Platform part of the v3 contract -->
+    <PinsOnly Include="Server\V3\Platform\Pins\**\*.cs" />
+    <NinaOnly Include="Server\V3\Platform\Nina\**\*.cs" />
+    <Compile Remove="@(PinsOnly)" Condition="'$(UsePinsSource)' != 'true'" />
+    <Compile Remove="@(NinaOnly)" Condition="'$(UsePinsSource)' == 'true'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UsePinsSource)' == 'true'">
     <EmbeddedResource Include="Server\Models\indi_drivers\*.json" />
   </ItemGroup>
   <PropertyGroup />

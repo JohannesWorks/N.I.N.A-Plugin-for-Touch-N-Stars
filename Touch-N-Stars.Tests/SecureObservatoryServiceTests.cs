@@ -478,7 +478,7 @@ public class SecureObservatoryServiceTests
         // Parked already, so that the dome may close without the park step.
         var rig = new FakeRig { Parked = true };
         var service = Service(rig);
-        int port = InternalGuiderApiHost.FreePort();
+        int port = TestPort.Free();
         using var lifetime = new CancellationTokenSource();
         using var server = new WebServer(o => o.WithUrlPrefix($"http://127.0.0.1:{port}/").WithMode(HttpListenerMode.EmbedIO))
             .WithWebApi("/api", m => m.WithController(() => new SecureObservatoryController(service)));

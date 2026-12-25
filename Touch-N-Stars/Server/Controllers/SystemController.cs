@@ -43,8 +43,10 @@ public class SystemController : WebApiController
 
     private Dictionary<string, object> ExecuteSystemAction(SystemAction action, string successMessage)
     {
+#if PINS
         // No alarms for what the shutdown or restart stops; expires by itself if it fails
         Services.Alarm.PinsAlarmService.Instance.SuppressForSystemAction();
+#endif
         try
         {
             var startInfo = BuildProcessStartInfo(action);

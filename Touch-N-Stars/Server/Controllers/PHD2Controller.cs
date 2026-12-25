@@ -1018,7 +1018,9 @@ public class PHD2Controller : WebApiController
                 };
             }
             await phd2Service.SetFocalLengthAsync(focalLength);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2FocalLength = focalLength;
+#endif
 
             return new ApiResponse
             {
@@ -1232,7 +1234,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetExposureAsync(exposureMs);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2ExposureMs = exposureMs;
+#endif
 
             return new ApiResponse
             {
@@ -1313,7 +1317,9 @@ public class PHD2Controller : WebApiController
 
             string mode = requestData["mode"].ToString();
             await phd2Service.SetDecGuideModeAsync(mode);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2DecGuideMode = mode;
+#endif
 
             return new ApiResponse
             {
@@ -1411,7 +1417,9 @@ public class PHD2Controller : WebApiController
                 return new ApiResponse { Success = false, Error = "ms must be an integer", StatusCode = 400, Type = "Error" };
             }
             await phd2Service.SetMaxRaDurationAsync(ms);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2MaxRADuration = ms;
+#endif
             return new ApiResponse { Success = true, Response = new { MaxRaDurationSet = ms }, StatusCode = 200, Type = "PHD2Parameter" };
         }
         catch (Exception ex)
@@ -1463,7 +1471,9 @@ public class PHD2Controller : WebApiController
                 return new ApiResponse { Success = false, Error = "ms must be an integer", StatusCode = 400, Type = "Error" };
             }
             await phd2Service.SetMaxDecDurationAsync(ms);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2MaxDecDuration = ms;
+#endif
             return new ApiResponse { Success = true, Response = new { MaxDecDurationSet = ms }, StatusCode = 200, Type = "PHD2Parameter" };
         }
         catch (Exception ex)
@@ -2257,6 +2267,7 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetAlgoParamAsync(axis, name, value);
+#if PINS
             var _gs = TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings;
             if (axis == "ra" && name == "minMove") _gs.PHD2RAMinMove = value;
             else if (axis == "dec" && name == "minMove") _gs.PHD2DecMinMove = value;
@@ -2278,6 +2289,7 @@ public class PHD2Controller : WebApiController
             else if (axis == "dec" && name == "periodLength") { _gs.PHD2DecPeriodLength = value; _gs.PHD2DecGPAutoAdjustPeriod = false; }
             else if (axis == "ra" && name == "expFactor") _gs.PHD2RAExpFactor = value;
             else if (axis == "dec" && name == "expFactor") _gs.PHD2DecExpFactor = value;
+#endif
 
             return new ApiResponse
             {
@@ -2440,9 +2452,11 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetVariableDelaySettingsAsync(enabled, shortDelaySeconds, longDelaySeconds);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2VarDelayEnabled = enabled;
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2VarDelayShortSec = shortDelaySeconds;
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2VarDelayLongSec = longDelaySeconds;
+#endif
 
             return new ApiResponse
             {
@@ -2591,7 +2605,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetTimeLapseAsync(ms);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2TimeLapseMs = ms;
+#endif
 
             return new ApiResponse
             {
@@ -3178,7 +3194,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetCalibrationStepAsync(step);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2CalibrationStepMs = step;
+#endif
 
             return new ApiResponse
             {
@@ -3270,7 +3288,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetCalibrationDistanceAsync(distance);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2CalibrationDistancePx = distance;
+#endif
 
             return new ApiResponse
             {
@@ -3396,7 +3416,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetAutoRestoreCalibrationsAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2AutoRestoreCalibration = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -3489,7 +3511,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetAssumeDecOrthogonalAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2AssumeDecOrthogonal = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -3582,7 +3606,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetUseDecCompensationAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2UseDecCompensation = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -3675,7 +3701,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetSearchRegionAsync(pixels);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2SearchRegion = pixels;
+#endif
 
             return new ApiResponse
             {
@@ -3768,7 +3796,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetMinStarHFRAsync(hfr);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2MinStarHFD = hfr;
+#endif
 
             return new ApiResponse
             {
@@ -3861,7 +3891,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetMaxStarHFRAsync(hfr);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2MaxStarHFD = hfr;
+#endif
 
             return new ApiResponse
             {
@@ -3954,7 +3986,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetBeepForLostStarAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2BeepForLostStar = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -4047,7 +4081,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetMassChangeThresholdEnabledAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2MassChangeThresholdEnabled = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -4139,7 +4175,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetMassChangeThresholdAsync(threshold / 100d);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2MassChangeThreshold = threshold / 100d;
+#endif
 
             return new ApiResponse
             {
@@ -4232,7 +4270,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetAFMinStarSNRAsync(snr);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2AfMinStarSnr = snr;
+#endif
 
             return new ApiResponse
             {
@@ -4325,7 +4365,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetUseMultipleStarsAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2UseMultipleStars = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -4419,7 +4461,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetAutoSelectDownsampleAsync(value);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2AutoSelectDownsample = value;
+#endif
 
             return new ApiResponse
             {
@@ -4604,7 +4648,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetReverseDecAfterFlipAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2ReverseDecOnFlip = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -4697,7 +4743,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetFastRecenterEnabledAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2FastRecenter = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -4883,7 +4931,9 @@ public class PHD2Controller : WebApiController
                 };
             }
             await phd2Service.SetGuideAlgorithmRAAsync(algorithm);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2GuideAlgorithmRA = algorithm;
+#endif
             return new ApiResponse
             {
                 Success = true,
@@ -4974,7 +5024,9 @@ public class PHD2Controller : WebApiController
                 };
             }
             await phd2Service.SetGuideAlgorithmDECAsync(algorithm);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2GuideAlgorithmDec = algorithm;
+#endif
             return new ApiResponse
             {
                 Success = true,
@@ -5079,9 +5131,11 @@ public class PHD2Controller : WebApiController
                 aduValue = adu;
             }
             await phd2Service.SetSaturationByADUAsync(byADU, aduValue);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2SaturationByADU = byADU;
             if (aduValue.HasValue)
                 TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2SaturationADUValue = aduValue.Value;
+#endif
             return new ApiResponse
             {
                 Success = true,
@@ -5169,8 +5223,10 @@ public class PHD2Controller : WebApiController
                 };
             }
             await phd2Service.SetSaturationADUValueAsync(aduValue);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2SaturationByADU = true;
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2SaturationADUValue = aduValue;
+#endif
             return new ApiResponse
             {
                 Success = true,
@@ -5259,7 +5315,9 @@ public class PHD2Controller : WebApiController
                 };
             }
             await phd2Service.SetDitherModeAsync(mode);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2DitherMode = mode;
+#endif
             return new ApiResponse
             {
                 Success = true,
@@ -5347,7 +5405,9 @@ public class PHD2Controller : WebApiController
                 };
             }
             await phd2Service.SetDitherRaOnlyAsync(raOnly);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2DitherRAOnly = raOnly;
+#endif
             return new ApiResponse
             {
                 Success = true,
@@ -5435,7 +5495,9 @@ public class PHD2Controller : WebApiController
                 };
             }
             await phd2Service.SetDitherScaleAsync(scale);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2DitherScale = scale;
+#endif
             return new ApiResponse
             {
                 Success = true,
@@ -5786,7 +5848,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetCameraGainAsync(gain);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2CameraGain = gain;
+#endif
 
             return new ApiResponse
             {
@@ -6060,7 +6124,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetCameraUseSubframesAsync(enabled);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2UseSubframes = enabled;
+#endif
 
             return new ApiResponse
             {
@@ -6152,7 +6218,9 @@ public class PHD2Controller : WebApiController
             }
 
             await phd2Service.SetCameraBinningAsync(binning);
+#if PINS
             TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2CameraBinning = binning;
+#endif
 
             return new ApiResponse
             {
@@ -6278,6 +6346,7 @@ public class PHD2Controller : WebApiController
 
             await phd2Service.SetBacklashCompAsync(enabled, pulseWidth, floor, ceiling);
 
+#if PINS
             if (enabled.HasValue)
                 TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2BacklashCompEnabled = enabled.Value;
             if (pulseWidth.HasValue)
@@ -6286,6 +6355,7 @@ public class PHD2Controller : WebApiController
                 TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2BacklashFloor = floor.Value;
             if (ceiling.HasValue)
                 TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings.PHD2BacklashCeiling = ceiling.Value;
+#endif
 
             return new ApiResponse
             {

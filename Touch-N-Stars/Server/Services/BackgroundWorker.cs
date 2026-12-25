@@ -167,8 +167,10 @@ internal static class BackgroundWorker {
     }
 
     private static void ProcessLines(List<string> lines) {
+#if PINS
         // Runs under logLock: the alarm service only takes the lines over
         Alarm.PinsAlarmService.Instance.EnqueueLogLines(lines);
+#endif
 
         foreach (string line in lines) {
             // "|StartAutoFocus|" catches NINA's built-in AutoFocus, which logs its failures from

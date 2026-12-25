@@ -52,7 +52,9 @@ namespace TouchNStars {
         ISymbolBroker symbolBroker,
         IFocuserMediator focuser,
         IOptionsVM options,
+#if PINS
         IAdvancedGuider internalGuider,
+#endif
         IApplicationStatusMediator applicationStatus,
         ISafetyMonitorMediator safetyMonitor = null,
         IRotatorMediator rotator = null,
@@ -84,8 +86,10 @@ namespace TouchNStars {
         public readonly IFocuserMediator Focuser = focuser;
         // Holds NINA's pluggable-behavior selectors, e.g. which auto-focuser runs AutoFocus.
         public readonly IOptionsVM Options = options;
+#if PINS
         // pins: the internal guider (also while another guider is selected), exported by pins to plugins.
         public readonly IAdvancedGuider InternalGuider = internalGuider;
+#endif
         public readonly IApplicationStatusMediator ApplicationStatus = applicationStatus;
         // Plate solving for the cone error measurement (never the centering solver, which syncs).
         public readonly IPlateSolverFactory PlateSolverFactory = plateSolverFactory;
@@ -140,7 +144,9 @@ namespace TouchNStars {
                     ISymbolBroker symbolBroker,
                     IFocuserMediator focuserMediator,
                     IOptionsVM optionsVM,
+#if PINS
                     IAdvancedGuider internalGuider,
+#endif
                     IPlateSolverFactory plateSolverFactory,
                     IApplicationStatusMediator applicationStatusMediator,
                     ISafetyMonitorMediator safetyMonitorMediator,
@@ -179,7 +185,9 @@ namespace TouchNStars {
                             symbolBroker,
                             focuserMediator,
                             optionsVM,
+#if PINS
                             internalGuider,
+#endif
                             applicationStatusMediator,
                             safetyMonitorMediator,
                             rotatorMediator,
@@ -205,12 +213,14 @@ namespace TouchNStars {
 
             Communicator = new Communicator();
 
+#if PINS
             // Pre-populate INDI JSON files on startup instead of first INDI API request.
             try {
                 INDIDriverRegistry.PrepareDriverFiles(force: true);
             } catch (Exception ex) {
                 Logger.Warning($"Failed to prepare INDI driver files during startup: {ex.Message}");
             }
+#endif
 
             SetHostNames();
 
@@ -272,8 +282,10 @@ namespace TouchNStars {
 
 
         public override Task Teardown() {
+#if PINS
             // No alarm for what the shutdown disconnects
             Server.Services.Alarm.PinsAlarmService.Instance.BeginShutdown();
+#endif
             server?.Stop();
             StopMdnsAdvertisement();
             mdnsBroadcaster?.Dispose();
@@ -284,8 +296,10 @@ namespace TouchNStars {
             Server.Services.TilterService.Instance.Disconnect();
             Server.Services.RawImageService.Detach();
             Server.Services.LivestackSettingsService.Detach();
+#if PINS
             // Stop a running cone error measurement and restore the mount's settings
             ConeError.Session.ConeErrorService.Instance.Shutdown();
+#endif
             return base.Teardown();
         }
 
@@ -308,11 +322,13 @@ namespace TouchNStars {
                 RaisePropertyChanged();
 
                 if (value) {
+#if PINS
                     try {
                         INDIDriverRegistry.PrepareDriverFiles(force: true);
                     } catch (Exception ex) {
                         Logger.Warning($"Failed to prepare INDI driver files when enabling app: {ex.Message}");
                     }
+#endif
 
                     CachedPort = CoreUtility.GetNearestAvailablePort(Port);
                     server = new TouchNStarsServer(CachedPort);
