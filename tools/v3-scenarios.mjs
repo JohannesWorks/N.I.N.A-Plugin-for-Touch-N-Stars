@@ -150,6 +150,8 @@ if (setting) {
 if (CanSetTemperature) {
   await scenario('S1 S2 cooling: target changes and is reached, app closed in between', async (app) => {
     await open(app);
+    // Unknown for up to a second after connecting
+    await until('shows a temperature', () => Number.isFinite(camera(app)?.Temperature));
     const target = Math.round(camera(app).Temperature) - 3;
     await command(`cool?temperature=${target}&minutes=0`);
     await until('shows the cooler on', () => camera(app)?.CoolerOn === true, 15000);
@@ -159,9 +161,12 @@ if (CanSetTemperature) {
     if (camera(app)?.CoolerOn !== true) throw new Error('the reopened app does not show the running cooler');
     const reached = await until('shows the target as reached', () => camera(app)?.AtTargetTemp === true, 60000);
     await agree(app);
+    // NINA looks every 5 s whether the target is reached. Warming before that cancels the cooling, which then may set
+    // the target back to the current temperature (race in the ninaAPI): the camera stays cold for minutes.
+    await sleep(6000);
     await command('warm?minutes=0');
-    // NINA warms up to 20 °C and then waits on purpose before it turns the cooler off, about two minutes in all.
-    await until('shows the cooler off', () => camera(app)?.CoolerOn === false, 180000);
+    // NINA warms up to 20 °C and then waits 20 s before it turns the cooler off.
+    await until('shows the cooler off', () => camera(app)?.CoolerOn === false, 90000);
     return `${target} °C after ${(reached / 1000).toFixed(1)} s`;
   });
 } else {
