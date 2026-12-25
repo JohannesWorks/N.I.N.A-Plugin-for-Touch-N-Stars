@@ -4,6 +4,7 @@
 //   node tools/v3-probe.mjs <host> [seconds=60] [pluginPort=5000]
 //
 // Exit code 0: no gap, no lasting difference. 1: problems found. 2: v3 not available.
+import { isDeepStrictEqual } from 'node:util';
 import { TOPICS, V3Client, differences, exit, getJson, now, sleep } from './v3-client.mjs';
 
 const [host, seconds = '60', pluginPort = '5000'] = process.argv.slice(2);
@@ -18,6 +19,7 @@ const log = (text) => console.log(`${now()} ${text}`);
 const client = new V3Client(`${host}:${pluginPort}`, log);
 const lasting = new Map();
 let previous = new Map();
+const compared = new Set();
 let samples = 0;
 let stateChecks = 0;
 
@@ -26,8 +28,10 @@ let stateChecks = 0;
 async function compare(apiBase) {
   const current = new Map();
   for (const [topic, path] of Object.entries(TOPICS)) {
+    if (!client.live?.topics[topic]) continue; // reported at the end
     const theirs = (await getJson(`${apiBase}/${path}`)).Response;
-    if (!client.live?.topics[topic]) continue;
+    if (!client.live?.topics[topic]) continue; // the connection was lost meanwhile
+    compared.add(topic);
     for (const [name, text] of differences(topic, client.live.topics[topic], theirs)) current.set(name, text);
   }
   samples++;
@@ -45,13 +49,15 @@ async function checkState() {
   const { live } = client;
   if (!live || state.session !== live.session || state.seq !== live.seq) return;
   stateChecks++;
-  if (JSON.stringify(state.topics) !== JSON.stringify(live.topics)) {
+  if (!isDeepStrictEqual(state.topics, live.topics)) {
     client.problems.push(`${now()} the events do not add up to the state at seq ${state.seq}`);
   }
 }
 
+let info;
 try {
-  console.log('info', JSON.stringify(await getJson(`${plugin}/api/v3/info`)));
+  info = await getJson(`${plugin}/api/v3/info`);
+  console.log('info', JSON.stringify(info));
 } catch (error) {
   console.error(`v3 is not available: ${error.message}`);
   await exit(2);
@@ -72,7 +78,12 @@ while (Date.now() < end) {
 }
 client.stop();
 
-console.log(JSON.stringify({ ...client.stats, samples, stateChecks }, null, 2));
+for (const topic of Object.keys(TOPICS)) {
+  if (topic === 'guidecamera' && !info.capabilities.guideCamera) continue;
+  if (!compared.has(topic)) client.problems.push(`the topic ${topic} was never there`);
+}
+const bytesPerSecond = Math.round(client.stats.bytes / Number(seconds));
+console.log(JSON.stringify({ ...client.stats, bytesPerSecond, samples, stateChecks }, null, 2));
 for (const [name, { text, count }] of lasting) console.log(`difference in ${count} samples: ${name}: ${text}`);
 for (const problem of client.problems) console.log(`problem: ${problem}`);
 const ok = client.problems.length === 0 && lasting.size === 0 && samples > 0 && stateChecks > 0;

@@ -8,6 +8,7 @@
 //
 // Exit code 0: every state was right. 1: at least one was not. 2: could not run.
 import net from 'node:net';
+import { isDeepStrictEqual } from 'node:util';
 import { SILENCE_MS, V3Client, differences, exit, getJson, now, sleep } from './v3-client.mjs';
 
 const [host, pluginPort = '5000', simulator, only = ''] = process.argv.slice(2);
@@ -45,7 +46,7 @@ async function agree(client) {
   await until('app, fresh app and NINA agree', async () => {
     const [state, theirs] = [await getJson(`http://${address}/api/v3/state`), await cameraInfo()];
     if (!client.live) reason = 'not live';
-    else if (JSON.stringify(client.live.topics) !== JSON.stringify(state.topics)) reason = 'open app differs from a fresh one';
+    else if (!isDeepStrictEqual(client.live.topics, state.topics)) reason = 'open app differs from a fresh one';
     else reason = [...differences('camera', state.topics.camera, theirs)].map((d) => d.join(': ')).join('; ');
     return reason === '';
   }).catch((error) => {

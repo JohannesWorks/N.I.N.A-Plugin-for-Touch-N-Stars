@@ -17,7 +17,7 @@ export async function exit(code) {
 
 export class V3Client {
   live = null;
-  stats = { events: 0, heartbeats: 0, changes: {}, connects: 0, resyncs: [] };
+  stats = { events: 0, heartbeats: 0, changes: {}, bytes: 0, connects: 0, resyncs: [] };
   problems = [];
   #socket = null;
   #lastMessageAt = 0;
@@ -88,6 +88,7 @@ export class V3Client {
     mine.onmessage = async ({ data }) => {
       if (this.#socket !== mine) return;
       this.#lastMessageAt = Date.now();
+      this.stats.bytes += Buffer.byteLength(data);
       const event = JSON.parse(data);
       if (this.live) return this.#apply(event);
       buffer.push(event);
@@ -113,21 +114,119 @@ export class V3Client {
   }
 }
 
-// Deliberate differences: the ninaAPI never copies HasBattery and always answers false.
-const IGNORED = new Set(['camera.HasBattery']);
-const DATES = new Set(['camera.ExposureEndTime']);
-export const TOPICS = { camera: 'equipment/camera/info' };
+/** Topic to address below /v2/api; guidecamera exists on PINS only. */
+export const TOPICS = Object.fromEntries(
+  ['camera', 'guidecamera', 'mount', 'focuser', 'filterwheel', 'rotator', 'dome', 'switch', 'flatdevice', 'weather', 'safetymonitor', 'guider']
+    .map((topic) => [topic, `equipment/${topic}/info`]),
+);
 
-/** Map of field name to text for everything v3 and the ninaAPI say differently. */
+// How far a value that moves with the sky may be apart: v3 is up to a second behind, the poll of NINA up to two.
+const HOURS = 0.003; // 10 s of the sky
+const DEGREES = 0.1; // the azimuth is faster than the sky, close to the zenith much more
+const SECONDS = 10;
+const position = { RA: HOURS, RAString: HOURS, RADegrees: DEGREES, Dec: DEGREES, DecString: DEGREES };
+const under = (parent, rules) => Object.fromEntries(Object.entries(rules).map(([key, value]) => [`${parent}.${key}`, value]));
+
+const CAMERA = {
+  ignored: ['HasBattery'], // the ninaAPI never copies it and always answers false
+  times: { ExposureEndTime: 0 },
+};
+/**
+ * Differences that are intended, see CONTRACT.md: `ignored` fields, `times` written in another time zone with the seconds
+ * they may be apart, `moving` numbers and sexagesimal texts with their tolerance.
+ */
+const RULES = {
+  camera: CAMERA,
+  guidecamera: CAMERA,
+  mount: {
+    // Empty objects in the ninaAPI, which does not serialize fields
+    ignored: ['TrackingRate', 'PrimaryAxisRates', 'SecondaryAxisRates'],
+    times: {
+      UTCDate: SECONDS,
+      // v3: when the coordinates were read, ninaAPI: when it was asked
+      ...under('Coordinates.DateTime', { Now: SECONDS, UtcNow: SECONDS }),
+      ...under('TargetCoordinates.DateTime', { Now: SECONDS, UtcNow: SECONDS }),
+    },
+    moving: {
+      RightAscension: HOURS,
+      RightAscensionString: HOURS,
+      Declination: DEGREES,
+      DeclinationString: DEGREES,
+      Altitude: DEGREES,
+      AltitudeString: DEGREES,
+      Azimuth: DEGREES,
+      AzimuthString: DEGREES,
+      SiderealTime: HOURS,
+      SiderealTimeString: HOURS,
+      HoursToMeridianString: HOURS,
+      TimeToMeridianFlip: HOURS,
+      TimeToMeridianFlipString: HOURS,
+      ...under('Coordinates', position),
+    },
+  },
+  dome: {
+    // Not copied by the ninaAPI: always NaN, false and "Off"
+    ignored: ['Altitude', 'AltitudeDMS', 'ApplicationFollowing', 'FollowingType'],
+  },
+};
+
+/** "-05° 15' 30\"" and "05:15:30" as a number; NaN for anything else. */
+function sexagesimal(value) {
+  if (typeof value !== 'string') return value;
+  const [, sign, ...parts] = /^\s*(-?)(\d+)\D+(\d+)\D+(\d+(?:[.,]\d+)?)\D*$/.exec(value) ?? [];
+  const [whole, minutes, seconds] = parts.map((part) => Number(part.replace(',', '.')));
+  return (sign ? -1 : 1) * (whole + minutes / 60 + seconds / 3600);
+}
+
+// A time without a zone comes from a driver that does not say that it is UTC.
+const milliseconds = (time) => Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(time) ? time : `${time}Z`);
+
+function differs(path, a, b, { times = {}, moving = {} }, slewing) {
+  if (JSON.stringify(a) === JSON.stringify(b)) return null;
+  const text = `v3 ${JSON.stringify(a)}, ninaAPI ${JSON.stringify(b)}`;
+  if (a === undefined || b === undefined) return text;
+  // The text has no values here: they are different in every sample, and only the same text twice in a row counts.
+  if (path in times) {
+    const apart = Math.abs(milliseconds(a) - milliseconds(b));
+    return apart <= times[path] * 1000 ? null : times[path] ? `more than ${times[path]} s apart` : text;
+  }
+  if (path in moving) {
+    const apart = Math.abs(sexagesimal(a) - sexagesimal(b));
+    if (Number.isNaN(apart)) return text;
+    return slewing || apart <= moving[path] ? null : `more than ${moving[path]} apart`;
+  }
+  return text;
+}
+
+function isIntended(topic, path, ours, theirs) {
+  if (RULES[topic]?.ignored?.includes(path)) return true;
+  // Without a clock v3 leaves the time out, the ninaAPI delivers the year 1.
+  if (topic === 'mount' && path === 'UTCDate') return ours.UTCDate === undefined && /^0001-/.test(theirs.UTCDate);
+  // The ninaAPI for NINA keeps the last step of a guider that was disconnected.
+  if (topic === 'guider' && path === 'LastGuideStep') return !ours.LastGuideStep && ours.State !== 'Guiding';
+  // v3 has these only while connected.
+  if (topic === 'guider' && ['State', 'RMSError'].includes(path)) return !ours.Connected && ours[path] === undefined;
+  return false;
+}
+
+/** Map of field name to text for everything v3 and the ninaAPI say differently, except for what is intended. */
 export function differences(topic, ours, theirs) {
   const found = new Map();
-  for (const key of new Set([...Object.keys(ours), ...Object.keys(theirs)])) {
-    const name = `${topic}.${key}`;
-    if (IGNORED.has(name)) continue;
-    let [a, b] = [ours[key], theirs[key]];
-    if (DATES.has(name)) [a, b] = [Date.parse(a), Date.parse(b)];
-    [a, b] = [JSON.stringify(a), JSON.stringify(b)];
-    if (a !== b) found.set(name, `v3 ${a}, ninaAPI ${b}`);
-  }
+  const slewing = ours.Slewing || theirs.Slewing;
+  const isObject = (value) => typeof value === 'object' && value !== null;
+  const compare = (a, b, prefix) => {
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const path = prefix + key;
+      if (isIntended(topic, path, ours, theirs)) continue;
+      const nested = isObject(a[key]) && isObject(b[key]) && a[key].length === b[key].length;
+      if (nested) {
+        compare(a[key], b[key], `${path}.`);
+        continue;
+      }
+      const text = differs(path, a[key], b[key], RULES[topic] ?? {}, slewing);
+      if (text) found.set(`${topic}.${path}`, text);
+    }
+  };
+  compare(ours, theirs, '');
   return found;
 }
