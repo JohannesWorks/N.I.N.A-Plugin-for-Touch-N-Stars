@@ -1,0 +1,66 @@
+name: Tests
+
+# Both builds of the plugin, for NINA and for PINS, on every pull request.
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: 'Branch of the Touch-N-Stars app with the contract fixtures'
+        default: 'develop'
+      pins_ref:
+        description: 'Branch of nitr57/pins to build against'
+        default: 'unstable'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.host }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: NINA
+          - host: PINS
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+        with:
+          path: plugin
+
+      # The contract examples live once, in the app repository
+      - name: Checkout contract fixtures
+        uses: actions/checkout@v4
+        with:
+          repository: Touch-N-Stars/Touch-N-Stars
+          ref: ${{ inputs.app_ref || 'develop' }}
+          path: Touch-N-Stars
+          sparse-checkout: docs/rebuild/fixtures
+
+      - name: Checkout PINS
+        if: matrix.host == 'PINS'
+        uses: actions/checkout@v4
+        with:
+          repository: nitr57/pins
+          ref: ${{ inputs.pins_ref || 'unstable' }}
+          path: pins
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        shell: bash
+        working-directory: plugin
+        run: |
+          pins=()
+          if [ "${{ matrix.host }}" = PINS ]; then pins=("-p:PinsRoot=${GITHUB_WORKSPACE//\\//}/pins"); fi
+          dotnet test Touch-N-Stars.Tests/Touch-N-Stars.Tests.csproj -p:SkipPluginDeployment=true "${pins[@]}"

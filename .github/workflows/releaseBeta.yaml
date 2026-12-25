@@ -50,13 +50,18 @@ jobs:
         run: |
           $version = (Select-String -Path "Touch-N-Stars/Properties/AssemblyInfo.cs" -Pattern 'AssemblyVersion\("([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)"\)').Matches.Groups[1].Value
           echo "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
       - name: Build .NET Assemblies
         run: |
           dotnet restore
-          dotnet build ${{ env.PLUGIN_NAME }}.sln -c Release -p:PostBuildEvent= -p:Version=${{ steps.get_version.outputs.version }}
+          dotnet build ${{ env.PLUGIN_NAME }}.sln -c Release -p:PostBuildEvent= -p:SkipPluginDeployment=true -p:Version=${{ steps.get_version.outputs.version }}
       - name: Prepare package
         run: |
-          $buildOutput = "Touch-N-Stars/bin/Release/net8.0-windows"
+          $buildOutput = "Touch-N-Stars/bin/Release/net10.0-windows"
           $packageRoot = "packages/${{ env.PLUGIN_NAME }}"
 
           # Include full plugin runtime payload: main DLL, deps/runtimeconfig, runtimes folder and all transitive dependencies.
