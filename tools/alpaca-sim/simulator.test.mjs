@@ -44,12 +44,13 @@ beforeEach(async () => {
   await put('connected', { Connected: 'True' });
 });
 
-test('management names one camera', async () => {
+test('management names camera and focuser', async () => {
   const read = async (path) => (await (await fetch(`${simulator.url}/management/${path}`)).json()).Value;
   assert.deepEqual(await read('apiversions'), [1]);
   assert.equal((await read('v1/description')).ServerName, 'TNS Simulator');
-  const [camera, ...others] = await read('v1/configureddevices');
-  assert.deepEqual([camera.DeviceName, camera.DeviceType, camera.DeviceNumber, others.length], ['TNS Simulator Camera', 'Camera', 0, 0]);
+  const [camera, focuser, ...others] = await read('v1/configureddevices');
+  assert.deepEqual([camera.DeviceName, camera.DeviceType, camera.DeviceNumber], ['TNS Simulator Camera', 'Camera', 0]);
+  assert.deepEqual([focuser.DeviceName, focuser.DeviceType, focuser.DeviceNumber, others.length], ['TNS Simulator Focuser', 'Focuser', 0, 0]);
   assert.match(camera.UniqueID, /^[0-9a-f-]{36}$/);
 });
 
@@ -319,4 +320,26 @@ test('starts from the command line, refuses a taken port', async () => {
   await once(server, 'exit');
   const [code] = await once(start('--port', String(simulator.port)), 'exit');
   assert.equal(code, 1);
+});
+
+test('stars get wider away from the best position of the focuser', async () => {
+  const { Camera } = await import('./camera.mjs');
+  const { Focuser } = await import('./focuser.mjs');
+  const focuser = new Focuser(3);
+  const camera = new Camera(3, focuser);
+  const brightest = () => {
+    camera.startExposure(0, true);
+    Object.assign(camera.running, { startedAt: -1000, endsAt: 0 });
+    camera.advance();
+    return camera.readImage().pixels.reduce((a, b) => Math.max(a, b));
+  };
+  focuser.settable.position(5300);
+  const unconnected = brightest();
+  focuser.setConnected(true);
+  const blurred = brightest();
+  focuser.settable.position(5000);
+  const sharp = brightest();
+  assert.equal(focuser.blur, 1);
+  assert.ok(blurred < sharp / 2, `${blurred} and ${sharp}`);
+  assert.ok(Math.abs(unconnected - sharp) < sharp / 10);
 });

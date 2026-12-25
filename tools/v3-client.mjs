@@ -19,6 +19,8 @@ export class V3Client {
   live = null;
   stats = { events: 0, heartbeats: 0, changes: {}, bytes: 0, connects: 0, resyncs: [] };
   problems = [];
+  /** Called with every event but the heartbeats. */
+  onEvent = () => {};
   #socket = null;
   #lastMessageAt = 0;
   #stopped = false;
@@ -64,6 +66,7 @@ export class V3Client {
       this.stats.changes[event.topic] = (this.stats.changes[event.topic] ?? 0) + 1;
       this.live.topics[event.topic] = event.data;
     }
+    this.onEvent(event);
   }
 
   #resync(reason) {

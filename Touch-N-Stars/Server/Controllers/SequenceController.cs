@@ -8,6 +8,7 @@ using NINA.Sequencer;
 using NINA.Sequencer.Conditions;
 using NINA.Sequencer.Container;
 using NINA.Sequencer.Logic;
+using NINA.Sequencer.Interfaces.Mediator;
 using NINA.Sequencer.Mediator;
 using NINA.Sequencer.SequenceItem;
 using NINA.Sequencer.SequenceItem.Utility;
@@ -34,7 +35,7 @@ namespace TouchNStars.Server.Controllers
     public class SequenceController : WebApiController
     {
         // Unified ID tracking for all sequence objects (items, triggers, conditions)
-        private enum ObjectType { Item, Trigger, Condition }
+        internal enum ObjectType { Item, Trigger, Condition }
 
         private class TrackedObject
         {
@@ -646,7 +647,7 @@ namespace TouchNStars.Server.Controllers
 
         // Fields that change while a sequence runs. Kept in sync with RUNTIME_FIELDS in the
         // Touch'N'Stars frontend (src/store/sequenceV2Store.js).
-        private static readonly string[] RuntimeFieldNames = {
+        internal static readonly string[] RuntimeFieldNames = {
             "ExpectedTime", "ExpectedTimeStr", "CurrentAltitude", "CurrentIllumination", "TargetIllumination",
             "CurrentMoonIllumination", "UserMoonIllumination", "CompletedIterations", "RemainingTime",
             "TargetTime", "InterruptReason", "Progress" };
@@ -736,7 +737,7 @@ namespace TouchNStars.Server.Controllers
         private static void AddStatusEntry(object obj, string id, NINA.Core.Enum.SequenceEntityStatus status, string parentId,
             string kind, List<Hashtable> list, System.Text.StringBuilder structure)
         {
-            structure.Append(parentId).Append('>').Append(kind).Append(id).Append(';');
+            AppendToStructure(structure, parentId, kind, id);
 
             var entry = new Hashtable
             {
@@ -771,11 +772,15 @@ namespace TouchNStars.Server.Controllers
             list.Add(entry);
         }
 
+        /// <summary>One entry of the text whose hash is the Revision; the v3 topic builds the same one.</summary>
+        internal static void AppendToStructure(System.Text.StringBuilder structure, string parentId, string kind, string id)
+            => structure.Append(parentId).Append('>').Append(kind).Append(id).Append(';');
+
         /// <summary>
         /// Stable 64-bit FNV-1a hash, rendered as hex. string.GetHashCode() is randomized per
         /// process, so it cannot be used for a value clients compare across requests.
         /// </summary>
-        private static string HashStructure(string text)
+        internal static string HashStructure(string text)
         {
             ulong hash = 14695981039346656037UL;
             foreach (char c in text)
@@ -4650,25 +4655,36 @@ namespace TouchNStars.Server.Controllers
         {
             try
             {
-                var sequenceMediator = TouchNStars.Mediators?.Sequence;
-                if (sequenceMediator == null || !sequenceMediator.Initialized)
-                    return null;
-
-                var mediator = (SequenceMediator)sequenceMediator;
-                object nav = mediator.GetType()
-                    .GetField("sequenceNavigation", BindingFlags.NonPublic | BindingFlags.Instance)
-                    .GetValue(mediator);
-
-                dynamic navVM = nav;
-                var sequence2VM = (NINA.ViewModel.Sequencer.ISequence2VM)navVM.Sequence2VM;
-                ISequencer sequencer = sequence2VM.Sequencer;
-                return sequencer.MainContainer;
+                return FindMainContainer(TouchNStars.Mediators?.Sequence);
             }
             catch (Exception ex)
             {
                 Logger.Error($"Error getting main container: {ex}");
                 return null;
             }
+        }
+
+        /// <summary>
+        /// The same without a word in the log, for those who ask again and again. Null as long as NINA has not set up
+        /// its sequencer; everything else that goes wrong is thrown.
+        /// </summary>
+        internal static ISequenceRootContainer FindMainContainer(ISequenceMediator sequenceMediator)
+        {
+            if (sequenceMediator == null)
+                return null;
+
+            var mediator = (SequenceMediator)sequenceMediator;
+            object nav = mediator.GetType()
+                .GetField("sequenceNavigation", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(mediator);
+            // Before NINA registers its navigation, Initialized throws
+            if (nav == null || !sequenceMediator.Initialized)
+                return null;
+
+            dynamic navVM = nav;
+            var sequence2VM = (NINA.ViewModel.Sequencer.ISequence2VM)navVM.Sequence2VM;
+            ISequencer sequencer = sequence2VM.Sequencer;
+            return sequencer.MainContainer;
         }
 
         /// <summary>
@@ -4736,7 +4752,7 @@ namespace TouchNStars.Server.Controllers
         /// <summary>
         /// Get or generate an ID for an object, reusing existing IDs from the map
         /// </summary>
-        private static string GetOrCreateId(object obj, ObjectType type)
+        internal static string GetOrCreateId(object obj, ObjectType type)
         {
             lock (idLock)
             {
@@ -4806,7 +4822,7 @@ namespace TouchNStars.Server.Controllers
         /// Drops all IDs when NINA switched to a different root container (e.g. a sequence loaded
         /// from the NINA UI instead of through this API), so stale objects are not kept alive.
         /// </summary>
-        private static void EnsureIdScope(ISequenceRootContainer root)
+        internal static void EnsureIdScope(ISequenceRootContainer root)
         {
             lock (idLock)
             {
@@ -4818,7 +4834,7 @@ namespace TouchNStars.Server.Controllers
             }
         }
 
-        private static long CurrentIdSeq()
+        internal static long CurrentIdSeq()
         {
             lock (idLock)
             {
@@ -4832,7 +4848,7 @@ namespace TouchNStars.Server.Controllers
         /// memory) all night long. IDs handed out after the walk started are kept, since their
         /// objects may have been added while it ran.
         /// </summary>
-        private static void PruneRegistry(HashSet<object> seen, long walkStartSeq)
+        internal static void PruneRegistry(HashSet<object> seen, long walkStartSeq)
         {
             lock (idLock)
             {

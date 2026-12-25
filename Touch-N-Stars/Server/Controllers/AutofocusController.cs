@@ -51,6 +51,7 @@ public class AutofocusController : WebApiController
             DataContainer.newAfGraph = false;
             DataContainer.afError = false;
             DataContainer.afErrorText = string.Empty;
+            DataContainer.RequestAutofocus("app");
 
             try
             {
@@ -171,6 +172,7 @@ public class AutofocusController : WebApiController
         lock (DataContainer.lockObj)
         {
             DataContainer.afRun = wasRunning;
+            DataContainer.RequestAutofocus(null);
         }
     }
 }

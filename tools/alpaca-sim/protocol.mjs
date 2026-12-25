@@ -16,6 +16,10 @@ export class AlpacaError extends Error {
   }
 }
 
+export const notImplemented = (name) => () => {
+  throw new AlpacaError(ErrorCode.notImplemented, `${name} is not implemented`);
+};
+
 /** The request itself is wrong: HTTP 400. */
 export class BadRequest extends Error {}
 

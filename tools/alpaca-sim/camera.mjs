@@ -1,6 +1,6 @@
 // The simulated camera: everything it knows and does, without HTTP. Time is worked out when somebody asks, so there
 // are no timers to stop.
-import { AlpacaError, ErrorCode, bool, integer, number } from './protocol.mjs';
+import { AlpacaError, ErrorCode, bool, integer, notImplemented, number } from './protocol.mjs';
 
 const WIDTH = 640;
 const HEIGHT = 480;
@@ -25,9 +25,6 @@ function inRange(value, { min, max }, name) {
   if (value < min || value > max) throw new AlpacaError(ErrorCode.invalidValue, `${name} ${value} is not within ${min} to ${max}`);
   return value;
 }
-const notImplemented = (name) => () => {
-  throw new AlpacaError(ErrorCode.notImplemented, `${name} is not implemented`);
-};
 
 function random(seed) {
   return () => {
@@ -46,12 +43,12 @@ const STARS = Array.from({ length: 40 }, () => ({
 }));
 
 /** Column by column, as Alpaca transmits it: all of x = 0 first. */
-function render({ binning, startX, startY, width, height, duration, light, gain, offset, seed }) {
+function render({ binning, startX, startY, width, height, duration, light, gain, offset, seed, blur }) {
   const amplify = 1 + gain / 100;
   const sky = light ? 20 * duration * binning ** 2 * amplify : 0;
   const image = new Float32Array(width * height).fill(offset * 10 + sky);
 
-  const sigma = 1.6 / binning;
+  const sigma = (1.6 * blur) / binning;
   const reach = Math.ceil(5 * sigma);
   for (const star of light ? STARS : []) {
     const [cx, cy] = [star.x / binning - startX, star.y / binning - startY];
@@ -82,7 +79,9 @@ export class Camera {
   connected = false;
   #exposures = 0;
 
-  constructor(interfaceVersion) {
+  /** @param {Focuser} focuser decides how sharp the stars are */
+  constructor(interfaceVersion, focuser) {
+    this.focuser = focuser;
     this.interfaceVersion = interfaceVersion;
     this.reset();
   }
@@ -170,7 +169,7 @@ export class Camera {
       startedAt,
       endsAt: startedAt + duration * 1000,
       startTime: new Date().toISOString().slice(0, 23),
-      binning, startX, startY, width: numX, height: numY, light, gain, offset, seed: ++this.#exposures,
+      binning, startX, startY, width: numX, height: numY, light, gain, offset, seed: ++this.#exposures, blur: this.focuser.blur,
     };
   }
 

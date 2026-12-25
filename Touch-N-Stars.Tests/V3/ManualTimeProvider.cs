@@ -7,6 +7,17 @@ internal sealed class ManualTimeProvider : TimeProvider
     private readonly List<ManualTimer> timers = new();
     private TimeSpan now = TimeSpan.Zero;
 
+    /// <summary>The time of the day at the beginning.</summary>
+    public static readonly DateTime Start = new(2026, 12, 25, 21, 30, 0, DateTimeKind.Utc);
+
+    /// <summary>Whether the clock was set, by how much.</summary>
+    public TimeSpan ClockSetBy { get; set; }
+
+    public override DateTimeOffset GetUtcNow()
+    {
+        lock (gate) return new DateTimeOffset(Start + ClockSetBy + now);
+    }
+
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
     public override long GetTimestamp()

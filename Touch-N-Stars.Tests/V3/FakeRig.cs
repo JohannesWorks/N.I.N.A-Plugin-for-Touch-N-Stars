@@ -21,6 +21,7 @@ using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Profile;
 using NINA.Profile.Interfaces;
+using NINA.WPF.Base.Interfaces.Mediator;
 
 namespace TouchNStars.Tests.V3;
 
@@ -88,6 +89,36 @@ internal sealed class FakeDevice<TMediator, TConsumer, TInfo> : IFakeDevice
         InterfaceFake.Create<IList<string>>((_, _) => throw new InvalidOperationException("driver gone")));
 
     public void Broadcast() => Consumers.ToList().ForEach(c => c.UpdateDeviceInfo(Info));
+}
+
+/// <summary>Where NINA reports the images it has saved.</summary>
+internal sealed class FakeImages
+{
+    private event EventHandler<ImageSavedEventArgs>? ImageSaved;
+
+    public FakeImages() => Mediator = InterfaceFake.Create<IImageSaveMediator>((method, args) =>
+    {
+        switch (method.Name)
+        {
+            case "add_ImageSaved":
+                // As NINA's mediator without a handler
+                if (!HasHandler) throw new NullReferenceException();
+                ImageSaved += (EventHandler<ImageSavedEventArgs>)args![0]!;
+                return null;
+            case "remove_ImageSaved":
+                if (UnsubscribingFails) throw new InvalidOperationException("driver gone");
+                ImageSaved -= (EventHandler<ImageSavedEventArgs>)args![0]!;
+                return null;
+            default: return null;
+        }
+    });
+
+    public IImageSaveMediator Mediator { get; }
+    public bool HasHandler { get; set; } = true;
+    public bool UnsubscribingFails { get; set; }
+    public int Subscribers => ImageSaved?.GetInvocationList().Length ?? 0;
+    public EventHandler<ImageSavedEventArgs>? Handler => ImageSaved;
+    public void Save(ImageSavedEventArgs? image) => ImageSaved?.Invoke(this, image!);
 }
 
 /// <summary>All devices of a NINA, connected to begin with, and what else the topics read.</summary>
@@ -163,7 +194,7 @@ internal sealed class FakeRig
         object[] services =
         [
             Camera.Mediator, Mount.Mediator, Focuser.Mediator, FilterWheel.Mediator, Rotator.Mediator, Dome.Mediator, Follower,
-            Switch.Mediator, FlatDevice.Mediator, Weather.Mediator, SafetyMonitor.Mediator, Guider.Mediator, Profile
+            Switch.Mediator, FlatDevice.Mediator, Weather.Mediator, SafetyMonitor.Mediator, Guider.Mediator, Profile, Images.Mediator
         ];
 #if PINS
         GuideCamera = new FakeCamera(handler => InterfaceFake.Create<IGuideCameraMediator>(handler), "Guide camera") { TempChangeRunning = false };
@@ -178,6 +209,8 @@ internal sealed class FakeRig
     public static IEnumerable<string> Topics => new FakeRig().Devices.Keys;
 
     public Mediators Mediators { get; }
+
+    public FakeImages Images { get; } = new();
 
     /// <summary>Whether leaving an event of the guider, the dome follower or the profile throws.</summary>
     public bool UnsubscribingFails { get; set; }

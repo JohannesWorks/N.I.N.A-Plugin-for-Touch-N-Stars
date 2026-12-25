@@ -896,6 +896,8 @@ public partial class FilterOffsetController : WebApiController
         }
     }
 
+    private static int hocusFocusUnreadable;
+
     // Reflects into HocusFocus's own in-progress guard (HocusFocusVM.Current.AutoFocusInProgress), which —
     // unlike DataContainer.afRun — only clears in the finally block of HocusFocusVM.StartAutoFocus, i.e.
     // after "await autoFocusEngine.Run(...)" has fully returned, including AutoFocusEngine.RunImpl's own
@@ -913,7 +915,8 @@ public partial class FilterOffsetController : WebApiController
         }
         catch (Exception ex)
         {
-            Logger.Warning($"FilterOffset: could not read HocusFocus AutoFocusInProgress via reflection: {ex.Message}");
+            // Once: it is asked twice a second during a run, and the reason does not go away by itself
+            if (Interlocked.Exchange(ref hocusFocusUnreadable, 1) == 0) Logger.Warning($"FilterOffset: could not read HocusFocus AutoFocusInProgress via reflection: {ex.Message}");
             return null;
         }
     }
@@ -978,6 +981,7 @@ public partial class FilterOffsetController : WebApiController
                     DataContainer.afErrorText = string.Empty;
                     DataContainer.newAfGraph = false;
                     DataContainer.afStartConfirmed = false;
+                    DataContainer.RequestAutofocus("filterOffsets");
                 }
 
                 unanswered = true;
@@ -1046,6 +1050,7 @@ public partial class FilterOffsetController : WebApiController
         lock (DataContainer.lockObj)
         {
             DataContainer.afRun = value;
+            DataContainer.RequestAutofocus(null);
         }
     }
 

@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Camera } from './camera.mjs';
+import { Focuser } from './focuser.mjs';
 import { AlpacaError, BadRequest, ErrorCode, bool, imageBytes, imageJson, integer, number } from './protocol.mjs';
 
 const VERSION = '1.0';
@@ -206,7 +207,8 @@ export async function startSimulator({
   interfaceVersion = 3,
   log = () => {},
 } = {}) {
-  const slots = new Map([new Camera(interfaceVersion)].map((device) => new Slot(device)).map((slot) => [slot.key, slot]));
+  const focuser = new Focuser(interfaceVersion);
+  const slots = new Map([new Camera(interfaceVersion, focuser), focuser].map((device) => new Slot(device)).map((slot) => [slot.key, slot]));
   let transactions = 0;
 
   const management = {

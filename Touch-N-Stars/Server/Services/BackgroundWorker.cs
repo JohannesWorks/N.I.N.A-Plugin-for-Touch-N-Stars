@@ -22,6 +22,9 @@ internal static class BackgroundWorker {
     private static long logOffset;
     private static byte[] partialLine = Array.Empty<byte>();
 
+    /// <summary>Every line NINA logs, in order, a moment later. Raised under logLock: a listener only takes it over.</summary>
+    internal static event Action<string> LineRead;
+
     private static string OwnLogMarker => $".{Environment.ProcessId}-";
 
     public static void MonitorLogForEvents() {
@@ -173,6 +176,8 @@ internal static class BackgroundWorker {
 #endif
 
         foreach (string line in lines) {
+            LineRead?.Invoke(line);
+
             // "|StartAutoFocus|" catches NINA's built-in AutoFocus, which logs its failures from
             // that method. HocusFocus does not go through it — it fails in RunAutoFocus and then
             // announces it from PerformPostAutoFocusActions — so match its message text as well,

@@ -77,7 +77,7 @@ public sealed class DialogApiTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         http.BaseAddress = new Uri($"http://127.0.0.1:{port}/");
-        v3 = new V3Server(new FakeRig().Mediators, host);
+        v3 = new V3Server(new FakeRig().Mediators, host, "no such folder");
         server = v3.AddModules(new WebServer(o => o.WithUrlPrefix(http.BaseAddress.ToString()).WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule()));
         _ = server.RunAsync(lifetime.Token);

@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using EmbedIO;
 using NINA.Core.Utility;
+using TouchNStars.Server.Services;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
 using TouchNStars.Server.V3.Platform;
+using TouchNStars.Utility;
 
 namespace TouchNStars.Server.V3;
 
@@ -18,7 +21,8 @@ internal sealed class V3Server : IDisposable
     private readonly Dialogs dialogs;
     private readonly RequestLog requests;
 
-    public V3Server(Mediators nina, IDialogHost dialogHost = null)
+    /// <param name="dialogHost">Only for tests, as the folder of the autofocus reports.</param>
+    public V3Server(Mediators nina, IDialogHost dialogHost = null, string autofocusReports = null)
     {
         // No errors: on PINS every ERROR in the log can sound the alarm
         Action<string> logWarning = message => Logger.Warning(message);
@@ -29,6 +33,7 @@ internal sealed class V3Server : IDisposable
         [
             .. CreateSources(nina, state, logWarning),
             new PollingSource("dialogs", dialogs.ReadAsync, state, logWarning),
+            .. CreateWorkSources(nina, new AutofocusHost(nina, autofocusReports ?? CoreUtility.AfPath), state, logWarning),
             .. V3Platform.ApplicationSources(state, logWarning)
         ];
     }
@@ -55,6 +60,20 @@ internal sealed class V3Server : IDisposable
             sources.Add(new CameraSource("guidecamera", guideCamera, state, logWarning));
         }
         return sources;
+    }
+
+    /// <summary>What the rig is working on.</summary>
+    internal static List<ITopicSource> CreateWorkSources(
+        Mediators nina, IAutofocusHost autofocus, LiveState state, Action<string> logWarning, TimeProvider time = null)
+    {
+        var sequence = new SequenceReader(nina.Sequence, time);
+        return
+        [
+            new PollingSource("sequence", () => Task.FromResult<object>(sequence.Read()), state, logWarning, time),
+            new AutofocusSource(nina.Focuser, autofocus, state, logWarning, time),
+            new PollingSource("flats", () => Task.FromResult(FlatWizardService.GetStatus()), state, logWarning, time),
+            new ImagesSource(nina.ImageSaveMediator, nina.ImageHistory, state, logWarning, time)
+        ];
     }
 
     /// <summary>Has to come before the module for "/api", which answers 404 for every address it does not know.</summary>
