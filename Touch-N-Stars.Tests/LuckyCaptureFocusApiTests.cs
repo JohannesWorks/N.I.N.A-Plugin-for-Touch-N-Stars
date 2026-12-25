@@ -10,6 +10,7 @@ using Xunit;
 
 namespace TouchNStars.Tests;
 
+[Collection(MediatorsCollection.Name)]
 public class LuckyCaptureFocusApiTests {
     [Theory]
     [InlineData("GET", "focus/status", "focus/status")]

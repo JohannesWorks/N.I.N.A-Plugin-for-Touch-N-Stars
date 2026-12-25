@@ -142,7 +142,7 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
     // The camera view model's flag (a pins addition to ICameraMediator): CameraInfo.TempChangeRunning is never set.
     public bool CameraTemperatureRampRunning() => M.Camera?.TempChangeRunning == true;
 #else
-    // NINA 3.1 has no way to tell; WarmCamera then takes over the running ramp.
+    // NINA has no way to tell; WarmCamera then takes over the running ramp.
     public bool CameraTemperatureRampRunning() => false;
 #endif
 

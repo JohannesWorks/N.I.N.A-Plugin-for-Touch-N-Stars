@@ -18,8 +18,7 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <DefaultItemExcludes Condition="'$(UsePinsSource)' == 'true'">$(DefaultItemExcludes);**/*.xaml.cs;**/*.xaml</DefaultItemExcludes>
-    <!-- PINS guards code that needs types only PINS has. Some older blocks also guard API that was missing in the
-         NINA 3.1.2 packages (linked templates, user symbols, ImageSaveFailed) and is there since NINA 3.3. -->
+    <!-- PINS guards code that needs types only PINS has. -->
     <DefineConstants Condition="'$(UsePinsSource)' == 'true'">$(DefineConstants);PINS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
@@ -90,6 +89,9 @@
   <PropertyGroup />
   <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(UsePinsSource)' != 'true' and '$(SkipPluginDeployment)' != 'true'">
     <PropertyGroup>
+      <!-- The folder name contains single quotes. They must stay MSBuild-escaped as %27, otherwise
+           they terminate the string literal of the DestinationFiles transform below. MSBuild
+           unescapes them when the path is finally used. -->
       <WindowsPluginDeployDir>$(LOCALAPPDATA)\NINA\Plugins\3.0.0\Touch %27N%27 Stars</WindowsPluginDeployDir>
     </PropertyGroup>
     <Message Text="Copying plugin output to $(WindowsPluginDeployDir)" Importance="High" />

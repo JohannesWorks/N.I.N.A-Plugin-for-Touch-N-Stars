@@ -442,11 +442,14 @@ namespace TouchNStars.Server.Services {
         private static bool SameStatistic(double a, double b) =>
             Math.Abs(a - b) <= 1e-6 * Math.Max(1.0, Math.Abs(a));
 
-        // File names compare as the file system does (case-sensitive on Linux), here and in the disk index.
+        // File names compare as the file system does, here and in the disk index
+        private static readonly StringComparer FileNames =
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
         private static string ResolveSavedImage(string fileName) {
             lock (StateLock) {
                 for (var node = savedImages.Last; node != null; node = node.Previous) {
-                    if (string.Equals(Path.GetFileName(node.Value.Path), fileName, StringComparison.Ordinal)
+                    if (FileNames.Equals(Path.GetFileName(node.Value.Path), fileName)
                         && File.Exists(node.Value.Path)) {
                         return node.Value.Path;
                     }
@@ -486,7 +489,7 @@ namespace TouchNStars.Server.Services {
         // not know (or a file deleted since) rebuilds it, at most once a minute: a frame another
         // program wrote just after a rebuild is found a minute later. A hit is not checked for a
         // newer file of the same name written since the index was built.
-        private static string FindOnDisk(string root, string fileName) {
+        internal static string FindOnDisk(string root, string fileName) {
             lock (DiskIndexLock) {
                 DiskIndex index = null;
                 if (diskIndex != null && string.Equals(diskIndex.Root, root, StringComparison.Ordinal)) {
@@ -512,7 +515,7 @@ namespace TouchNStars.Server.Services {
         }
 
         private static DiskIndex BuildDiskIndex(string root) {
-            var paths = new Dictionary<string, string>(StringComparer.Ordinal);
+            var paths = new Dictionary<string, string>(FileNames);
             try {
                 var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
                 foreach (string path in Directory.EnumerateFiles(root, "*", options)) {

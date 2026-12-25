@@ -463,7 +463,6 @@ public sealed class PinsAlarmService {
         mediator.ImageSaved += saved;
         unsubscribers.Add(() => mediator.ImageSaved -= saved);
 
-#if PINS
         Func<object, ImageSaveFailedEventArgs, Task> failed = (_, args) => {
             try {
                 bool full = args.IsDiskFull || IsNoSpaceLeft(args.Exception);
@@ -478,18 +477,15 @@ public sealed class PinsAlarmService {
         };
         mediator.ImageSaveFailed += failed;
         unsubscribers.Add(() => mediator.ImageSaveFailed -= failed);
-#endif
     }
 
     private void WatchDownloadTimeout(ICameraMediator camera) {
-#if PINS
         Func<object, EventArgs, Task> timeout = (_, _) => {
             Submit(AlarmCategory.Errors, "camera|download-timeout", "Camera image download timed out", AlarmOrigin.Event);
             return Task.CompletedTask;
         };
         camera.DownloadTimeout += timeout;
         unsubscribers.Add(() => camera.DownloadTimeout -= timeout);
-#endif
     }
 
     // On Linux an IOException's HResult is the errno, ENOSPC (28) for a full disk (IsDiskFull knows only Windows codes)
@@ -646,7 +642,6 @@ public sealed class PinsAlarmService {
     }
 
     private void PollLifetime() {
-#if PINS
         lock (gate) {
             if (stoppingRegistered || loopTask == null) {
                 return;
@@ -660,7 +655,6 @@ public sealed class PinsAlarmService {
             stoppingRegistered = true;
             sources["lifetime"] = true;
         }
-#endif
     }
 
     private void PollSequence(global::TouchNStars.Mediators m, long now) {

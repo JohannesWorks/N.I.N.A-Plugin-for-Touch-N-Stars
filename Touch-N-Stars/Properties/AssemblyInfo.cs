@@ -7,8 +7,8 @@ using System.Runtime.CompilerServices;
 
 // [MANDATORY] The assembly versioning
 //Should be incremented for each new release build of a plugin
-[assembly: AssemblyVersion("1.6.4.0")]
-[assembly: AssemblyFileVersion("1.6.4.0")]
+[assembly: AssemblyVersion("1.6.4.1")]
+[assembly: AssemblyFileVersion("1.6.4.1")]
 
 // [MANDATORY] The name of your plugin
 [assembly: AssemblyTitle("Touch 'N' Stars")]
@@ -23,8 +23,9 @@ using System.Runtime.CompilerServices;
 [assembly: AssemblyProduct("Touch 'N' Stars")]
 [assembly: AssemblyCopyright("Copyright © 2025 Johannes Maier, Christian Palm, Christian Wöhrle")]
 
-// The minimum Version of N.I.N.A. that this plugin is compatible with
-[assembly: AssemblyMetadata("MinimumApplicationVersion", "3.1.2.9001")]
+// The minimum Version of N.I.N.A. that this plugin is compatible with. PINS checks it too, and its
+// 3.3 builds carry lower numbers than NINA's.
+[assembly: AssemblyMetadata("MinimumApplicationVersion", "3.3.0.1073")]
 
 // The license your plugin code is using
 [assembly: AssemblyMetadata("License", "GPL-3.0")]

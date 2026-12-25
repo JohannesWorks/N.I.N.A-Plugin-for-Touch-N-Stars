@@ -5,9 +5,7 @@ using System.Threading.Tasks;
 using NINA.Core.Enum;
 using NINA.Image.Interfaces;
 using NINA.Core.Utility;
-#if PINS
 using NINA.Image.ImageAnalysis;
-#endif
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -181,7 +179,7 @@ namespace TouchNStars.Server.Services {
         public static SensorType ResolveBayerPattern(IImageData imageData) {
             var fileCamera = imageData.MetaData.Camera;
             if (IsDebayerablePattern(fileCamera.SensorType)) {
-                return ApplyOffsets(fileCamera.SensorType, fileCamera.BayerOffsetX, fileCamera.BayerOffsetY);
+                return BayerPatternUtility.ApplyOffsets(fileCamera.SensorType, fileCamera.BayerOffsetX, fileCamera.BayerOffsetY);
             }
 
             // BayerPatternEnum's values are deliberately kept identical to SensorType's, so the
@@ -216,11 +214,11 @@ namespace TouchNStars.Server.Services {
 
             var frameCamera = imageData.MetaData.Camera;
             if (IsDebayerablePattern(frameCamera.SensorType)) {
-                return ApplyOffsets(frameCamera.SensorType, frameCamera.BayerOffsetX, frameCamera.BayerOffsetY);
+                return BayerPatternUtility.ApplyOffsets(frameCamera.SensorType, frameCamera.BayerOffsetX, frameCamera.BayerOffsetY);
             }
 
             if (source.CameraConnected) {
-                return ApplyOffsets(source.CameraSensor, source.CameraOffsetX, source.CameraOffsetY);
+                return BayerPatternUtility.ApplyOffsets(source.CameraSensor, source.CameraOffsetX, source.CameraOffsetY);
             }
 
             return SensorType.Monochrome;
@@ -257,16 +255,6 @@ namespace TouchNStars.Server.Services {
             }
 
             public string CacheKey => $"{ProfilePattern}:{CameraConnected}:{CameraSensor}:{CameraOffsetX}:{CameraOffsetY}";
-        }
-
-        // NINA's BayerPatternUtility (upstream #377) is newer than the NINA 3.1.2 packages of the
-        // Windows build, whose NINA ignores bayer offsets too.
-        private static SensorType ApplyOffsets(SensorType pattern, int offsetX, int offsetY) {
-#if PINS
-            return BayerPatternUtility.ApplyOffsets(pattern, offsetX, offsetY);
-#else
-            return pattern;
-#endif
         }
 
         // -------------------------------------------------------------------------

@@ -13,7 +13,6 @@ using NINA.WPF.Base.Interfaces.Mediator;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -664,45 +663,11 @@ public static class FlatWizardService
         switchItem.ComboBoxText = NullFilter.Instance.Name;
     }
 
-    /// <summary>
-    /// NINA 3.3 added an ISymbolBroker parameter to SkyFlat's constructor. The Windows build compiles
-    /// against the 3.1.2 packages, so a direct `new SkyFlat(...)` throws MissingMethodException on 3.3,
-    /// and since the JIT resolves BuildFlat as a whole, that broke every flat mode, not just SkyFlat.
-    /// Use whichever constructor the running NINA has. SkyFlat only passes the broker on in Clone(),
-    /// which a flat run never calls, so null is fine where the plugin cannot supply one.
-    /// </summary>
     private static SkyFlat CreateSkyFlat()
     {
         var m = TouchNStars.Mediators;
-#if PINS
         return new SkyFlat(m.Profile, m.Camera, m.Telescope, m.Imaging, m.ImageSaveMediator,
             m.ImageHistory, m.FilterWheel, m.TwilightCalculator, m.SymbolBroker);
-#else
-        object[] known = [m.Profile, m.Camera, m.Telescope, m.Imaging, m.ImageSaveMediator,
-            m.ImageHistory, m.FilterWheel, m.TwilightCalculator];
-
-        foreach (var ctor in typeof(SkyFlat).GetConstructors().OrderBy(c => c.GetParameters().Length))
-        {
-            var parameters = ctor.GetParameters();
-            if (parameters.Length < known.Length) continue;
-
-            var matches = true;
-            for (int i = 0; i < parameters.Length && matches; i++)
-            {
-                var type = parameters[i].ParameterType;
-                matches = i < known.Length
-                    ? known[i] == null || type.IsInstanceOfType(known[i])
-                    : !type.IsValueType;
-            }
-            if (!matches) continue;
-
-            var args = new object[parameters.Length];
-            Array.Copy(known, args, known.Length);
-            return (SkyFlat)ctor.Invoke(BindingFlags.DoNotWrapExceptions, null, args, null);
-        }
-
-        throw new NotSupportedException("Sky flats are not supported by this NINA version");
-#endif
     }
 
     private static NINA.Sequencer.Conditions.LoopCondition GetIterations(SequentialContainer flat) => flat switch
@@ -748,20 +713,17 @@ public static class FlatWizardService
     }
 
     /// <summary>
-    /// PINS' SkyFlat stops when the predicted exposure leaves the min/max range; DeterminedHistogramADU
+    /// SkyFlat stops when the predicted exposure leaves the min/max range; DeterminedHistogramADU
     /// is from the last determination by then, so the direction comes from which limit was hit:
     /// over max means the sky got too dim, under min too bright. Null for any other failure.
     /// </summary>
-    private static string ClassifySkyFlatLimit(string message)
+    internal static string ClassifySkyFlatLimit(string message)
     {
-#if PINS
         if (MatchesLocalized(message, "LblExposureOverMax")) return "dim";
         if (MatchesLocalized(message, "LblExposureUnderMin")) return "bright";
-#endif
         return null;
     }
 
-#if PINS
     // The message is the localized format with the exposure time filled in for {0}.
     private static bool MatchesLocalized(string message, string key)
     {
@@ -770,7 +732,6 @@ public static class FlatWizardService
         var pattern = "^" + Regex.Escape(format).Replace(@"\{0}", ".*") + "$";
         return Regex.IsMatch(message, pattern, RegexOptions.Singleline);
     }
-#endif
 
     // ── Dark flats ─────────────────────────────────────────────────────────────
 
@@ -1003,7 +964,7 @@ public static class FlatWizardService
     private static readonly TimeSpan HookGracePeriod = TimeSpan.FromSeconds(60);
     private static bool hooksAttached;
 
-    private static void AttachImageHooks()
+    internal static void AttachImageHooks()
     {
         var m = TouchNStars.Mediators;
         lock (gate)
@@ -1014,9 +975,7 @@ public static class FlatWizardService
             {
                 m.ImageSaveMediator.BeforeImageSaved += OnBeforeImageSaved;
                 m.ImageSaveMediator.ImageSaved += OnImageSaved;
-#if PINS
                 m.ImageSaveMediator.ImageSaveFailed += OnImageSaveFailed;
-#endif
             }
             hooksAttached = true;
         }
@@ -1025,6 +984,11 @@ public static class FlatWizardService
     private static async Task DetachImageHooksLater(string forRunId)
     {
         await Task.Delay(HookGracePeriod);
+        DetachImageHooks(forRunId);
+    }
+
+    internal static void DetachImageHooks(string forRunId)
+    {
         var m = TouchNStars.Mediators;
         lock (gate)
         {
@@ -1035,9 +999,7 @@ public static class FlatWizardService
             {
                 m.ImageSaveMediator.BeforeImageSaved -= OnBeforeImageSaved;
                 m.ImageSaveMediator.ImageSaved -= OnImageSaved;
-#if PINS
                 m.ImageSaveMediator.ImageSaveFailed -= OnImageSaveFailed;
-#endif
             }
             hooksAttached = false;
         }
@@ -1048,14 +1010,12 @@ public static class FlatWizardService
         CountSaveResult(e?.MetaData?.Image?.ImageType, null);
     }
 
-#if PINS
     private static Task OnImageSaveFailed(object sender, ImageSaveFailedEventArgs e)
     {
         var reason = e?.IsDiskFull == true ? "disk full" : e?.Exception?.Message ?? "save failed";
         CountSaveResult(e?.MetaData?.Image?.ImageType, reason);
         return Task.CompletedTask;
     }
-#endif
 
     // Attributes a written (or failed) frame to the filter the run is on. A filter only hands over to
     // the next one after all its frames were reported, so a late frame does not land on the wrong one.

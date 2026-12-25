@@ -7,6 +7,7 @@ using NINA.Equipment.Interfaces;
 using NINA.Sequencer;
 using NINA.Sequencer.Conditions;
 using NINA.Sequencer.Container;
+using NINA.Sequencer.Logic;
 using NINA.Sequencer.Mediator;
 using NINA.Sequencer.SequenceItem;
 using NINA.Sequencer.SequenceItem.Utility;
@@ -487,34 +488,42 @@ namespace TouchNStars.Server.Controllers
                 bool deserialized = false;
                 RunEdit(() =>
                 {
-#if PINS
-                    // The global user symbols belong to the old sequence and must go before the new
-                    // one registers its own
-                    NINA.Sequencer.Logic.UserSymbol.ClearUserSymbols();
-                    var container = converter.Deserialize(jsonContent, filePath);
-#else
-                    var container = converter.Deserialize(jsonContent);
-#endif
-                    if (container == null)
-                        return;
-
-                    deserialized = true;
-
-                    // A saved target or template goes into a new sequence's target area, as in NINA
-                    ISequenceRootContainer root;
-                    string title;
-                    if (container is ISequenceRootContainer loadedRoot)
+                    ISequenceRootContainer root = null;
+                    string title = null;
+                    var oldSymbols = new UserSymbolBackup();
+                    try
                     {
-                        root = loadedRoot;
-                        title = Path.GetFileNameWithoutExtension(filePath);
+                        // The global user symbols belong to the old sequence and must go before the
+                        // new one registers its own
+                        UserSymbol.ClearUserSymbols();
+                        var container = converter.Deserialize(jsonContent, filePath);
+                        if (container == null)
+                            return;
+
+                        deserialized = true;
+
+                        // A saved target or template goes into a new sequence's target area, as in NINA
+                        if (container is ISequenceRootContainer loadedRoot)
+                        {
+                            root = loadedRoot;
+                            title = Path.GetFileNameWithoutExtension(filePath);
+                        }
+                        else
+                        {
+                            root = CreateSequenceRoot(factory, container);
+                            title = root.SequenceTitle;
+                        }
+
+                        sequenceMediator.SetAdvancedSequence(root);
                     }
-                    else
+                    finally
                     {
-                        root = CreateSequenceRoot(factory, container);
-                        title = root.SequenceTitle;
+                        // NINA switches first and notifies then: after an exception in a listener the new
+                        // sequence is the active one and keeps its symbols
+                        if (root == null || !ReferenceEquals(GetMainContainer(), root))
+                            oldSymbols.Restore();
                     }
 
-                    sequenceMediator.SetAdvancedSequence(root);
                     ResetIdCounterAndMap();
                     FinishSequenceSwitch(root, title);
                 });
@@ -1142,7 +1151,7 @@ namespace TouchNStars.Server.Controllers
         /// areas; the instructions of an immutable container (Smart Exposure, Take Many Exposures, the
         /// flat instructions) are fixed; a linked template takes its content from the template file.
         /// </summary>
-        private static string ItemPlacementProblem(ISequenceContainer container)
+        internal static string ItemPlacementProblem(ISequenceContainer container)
         {
             if (container is ISequenceRootContainer)
                 return "The sequence root holds only the start, target and end areas, which stay in place";
@@ -1150,10 +1159,8 @@ namespace TouchNStars.Server.Controllers
             if (container is IImmutableContainer)
                 return $"The instructions of '{container.Name}' are fixed";
 
-#if PINS
             if (container is ISequenceItemPlacementTarget { CanAcceptSequenceItemPlacement: false })
                 return $"'{container.Name}' takes its instructions from its template";
-#endif
 
             if (IsInsideLinkedTemplate(container))
                 return LinkedTemplateContentError;
@@ -1229,15 +1236,13 @@ namespace TouchNStars.Server.Controllers
         /// link would be lost on the next save; its editor offers none. The rule checks only where they
         /// go, so it never blocks taking one out.
         /// </summary>
-        private static string LinkedTemplateTriggersAndConditionsProblem(ISequenceContainer container)
+        internal static string LinkedTemplateTriggersAndConditionsProblem(ISequenceContainer container)
         {
-#if PINS
             if (container is LinkedTemplateContainer)
             {
                 return $"'{container.Name}' keeps no triggers or conditions of its own; "
                     + "NINA saves only the link to its template";
             }
-#endif
 
             return null;
         }
@@ -1252,14 +1257,12 @@ namespace TouchNStars.Server.Controllers
         /// </summary>
         private static bool IsInsideLinkedTemplate(ISequenceEntity entity)
         {
-#if PINS
             int depth = 0;
             for (var parent = entity?.Parent; parent != null && depth < 256; parent = parent.Parent, depth++)
             {
                 if (parent is LinkedTemplateContainer)
                     return true;
             }
-#endif
             return false;
         }
 
@@ -1311,12 +1314,15 @@ namespace TouchNStars.Server.Controllers
         private static readonly object ContainerLock = typeof(SequenceContainer)
             .GetField("lockObj", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
 
+        // Tests have no UI thread and run the action directly
+        internal static Action<Action> OnUiThread = action => Application.Current.Dispatcher.Invoke(action);
+
         /// <summary>
         /// Runs a structural edit on the UI thread, one at a time
         /// </summary>
         private static void RunEdit(Action edit)
         {
-            Application.Current.Dispatcher.Invoke(() =>
+            OnUiThread(() =>
             {
                 lock (EditLock)
                 {
@@ -1326,11 +1332,36 @@ namespace TouchNStars.Server.Controllers
         }
 
         /// <summary>
+        /// NINA's user symbols as they were before a load. A load that fails leaves the old sequence in
+        /// place: it needs its global symbols back, and what the abandoned sequence registered has to go.
+        /// </summary>
+        private sealed class UserSymbolBackup
+        {
+            private readonly KeyValuePair<string, UserSymbol>[] globals =
+                UserSymbol.SymbolCache.TryGetValue(UserSymbol.GlobalSymbols, out var symbols) ? symbols.ToArray() : [];
+            private readonly HashSet<ISequenceContainer> scopes = [.. UserSymbol.SymbolCache.Keys];
+
+            public void Restore()
+            {
+                foreach (var scope in UserSymbol.SymbolCache.Keys.Where(scope => !scopes.Contains(scope)))
+                    UserSymbol.SymbolCache.TryRemove(scope, out _);
+
+                if (globals.Length == 0)
+                    return;
+
+                var restored = new UserSymbol.SymbolDictionary();
+                foreach (var (name, symbol) in globals)
+                    restored.TryAdd(name, symbol);
+                UserSymbol.SymbolCache[UserSymbol.GlobalSymbols] = restored;
+            }
+        }
+
+        /// <summary>
         /// Moves a trigger or condition to another position in the same list. Unlike Remove and
         /// insert, it stays attached: detaching resets state such as the Meridian Flip trigger's
         /// memory of the last flip, which keeps it from flipping the same target twice.
         /// </summary>
-        private static void ReorderWithinList<T>(IList<T> list, T entity, int index)
+        internal static void ReorderWithinList<T>(IList<T> list, T entity, int index)
         {
             bool moved = false;
 
@@ -1358,10 +1389,8 @@ namespace TouchNStars.Server.Controllers
             if (!moved)
                 return;
 
-#if PINS
             // As NINA's own moves do, so that NINA knows the sequence has unsaved changes
             GetMainContainer()?.SetChanged();
-#endif
         }
 
         /// <summary>
@@ -4003,7 +4032,7 @@ namespace TouchNStars.Server.Controllers
                     if (obj is ISequenceItem item)
                     {
                         bool refused = false;
-                        Application.Current.Dispatcher.Invoke(() =>
+                        OnUiThread(() =>
                         {
                             // A running item (or a container that holds one) stays as it is: its reset
                             // would set it to Created while the sequence still executes it.
@@ -4174,10 +4203,8 @@ namespace TouchNStars.Server.Controllers
                     // Load a fresh empty sequence instead, with what NINA's clear also resets.
                     RunEdit(() =>
                     {
-#if PINS
-                        NINA.Sequencer.Logic.UserSymbol.ClearUserSymbols();
-#endif
                         var root = CreateSequenceRoot(factory, null);
+                        UserSymbol.ClearUserSymbols();
                         sequenceMediator.SetAdvancedSequence(root);
                         ResetIdCounterAndMap();
                         string title = NINA.Core.Locale.Loc.Instance["Lbl_SequenceContainer_SequenceRootContainer_Name"];
@@ -4576,9 +4603,7 @@ namespace TouchNStars.Server.Controllers
             // The sequence is switched already; like NINA's load, a failure here is only logged
             try
             {
-#if PINS
                 ResolveLinkedTemplates(root, 0);
-#endif
                 root.Validate();
             }
             catch (Exception ex)
@@ -4589,13 +4614,12 @@ namespace TouchNStars.Server.Controllers
             GetSequence2VM()?.ClearHasChanged();
         }
 
-#if PINS
         /// <summary>
         /// As NINA's Sequence2VM after a load: refreshes the link state of the linked templates from
         /// the template library, and the content of those already filled. The others are filled when
         /// they are expanded or run, as in NINA. Templates with open edits are left alone.
         /// </summary>
-        private static void ResolveLinkedTemplates(ISequenceContainer container, int depth)
+        internal static void ResolveLinkedTemplates(ISequenceContainer container, int depth)
         {
             if (depth > 64)
             {
@@ -4617,7 +4641,6 @@ namespace TouchNStars.Server.Controllers
             foreach (var child in container.GetItemsSnapshot().OfType<ISequenceContainer>())
                 ResolveLinkedTemplates(child, depth + 1);
         }
-#endif
 
         /// <summary>
         /// Helper method to get the main sequence container from the sequence mediator.
