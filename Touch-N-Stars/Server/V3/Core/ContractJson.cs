@@ -19,6 +19,8 @@ internal static class ContractJson
 
     public static string Serialize(object value) => JsonSerializer.Serialize(value, Options);
 
+    public static T Deserialize<T>(ReadOnlySpan<byte> json) => JsonSerializer.Deserialize<T>(json, Options);
+
     private sealed class UtcDateTimeConverter : JsonConverter<DateTime>
     {
         public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

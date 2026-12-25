@@ -16,6 +16,7 @@ using Xunit;
 namespace TouchNStars.Tests.V3;
 
 /// <summary>The contract over HTTP and WebSocket, with the header module and an old "/api" module as in the plugin.</summary>
+[Collection(HostCollection.Name)]
 public sealed class V3ServerTests : IAsyncLifetime
 {
     public sealed class OldController : WebApiController
@@ -40,6 +41,9 @@ public sealed class V3ServerTests : IAsyncLifetime
         public string Fail() => throw new InvalidOperationException("driver gone");
     }
 
+    /// <summary>Dialogs, and on PINS messages and progress as well.</summary>
+    private static readonly int ApplicationTopics = ContractFixtures.Platform == "pins" ? 3 : 1;
+
     private readonly CancellationTokenSource lifetime = new();
     private readonly int port = TestPort.Free();
     private readonly FakeRig rig = new();
@@ -60,7 +64,7 @@ public sealed class V3ServerTests : IAsyncLifetime
         _ = server.RunAsync(lifetime.Token);
         while (server.State != WebServerState.Listening) await Task.Delay(10);
         v3.Start();
-        await Until(async () => (await State())["topics"]!.AsObject().Count == rig.Devices.Count);
+        await Until(async () => (await State())["topics"]!.AsObject().Count == rig.Devices.Count + ApplicationTopics);
     }
 
     public Task DisposeAsync()
@@ -130,7 +134,7 @@ public sealed class V3ServerTests : IAsyncLifetime
         using ClientWebSocket socket = await Connect();
         JsonNode hello = (await Receive(socket))!;
         Assert.Equal("heartbeat", (string?)hello["type"]);
-        Assert.Equal(rig.Devices.Count, (long)hello["seq"]!);
+        Assert.Equal(rig.Devices.Count + ApplicationTopics, (long)hello["seq"]!);
         Assert.Equal(session, (string?)hello["session"]);
 
         rig.Camera.Info.Temperature = -10;

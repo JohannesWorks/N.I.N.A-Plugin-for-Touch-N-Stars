@@ -40,6 +40,10 @@
     <Compile Remove="InternalGuider*.cs" />
     <Compile Remove="LuckyCaptureFocusApiTests.cs" />
     <Compile Remove="PinsAlarmApiTests.cs" />
+    <Compile Remove="V3\Pins\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UsePinsSource)' == 'true'">
+    <Compile Remove="V3\Nina\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>

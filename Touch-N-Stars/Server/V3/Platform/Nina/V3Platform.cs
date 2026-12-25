@@ -1,7 +1,11 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
 using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Equipment.MyFocuser;
 using NINA.Equipment.Interfaces.Mediator;
+using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
 
 namespace TouchNStars.Server.V3.Platform;
@@ -13,7 +17,10 @@ internal static class V3Platform
     public static readonly IReadOnlyDictionary<string, bool> Capabilities = new Dictionary<string, bool>
     {
         ["nativeGuider"] = false,
-        ["guideCamera"] = false
+        ["guideCamera"] = false,
+        // NINA shows both itself, without a way for plugins to read them
+        ["messages"] = false,
+        ["progress"] = false
     };
 
     /// <summary>NINA keeps the flag in its view model and does not pass it on.</summary>
@@ -26,4 +33,12 @@ internal static class V3Platform
 
     /// <summary>NINA has one camera only.</summary>
     public static ICameraMediator GuideCamera(Mediators nina) => null;
+
+    /// <summary>What the application itself reports, apart from the dialogs.</summary>
+    public static IEnumerable<ITopicSource> ApplicationSources(LiveState state, Action<string> logWarning) => [];
+
+    public static IDialogHost CreateDialogHost(Action<string> logWarning) => new DialogHost(
+        Application.Current?.Dispatcher,
+        () => Application.Current.Windows.OfType<Window>().Where(window => DialogHost.IsDialog(window, Application.Current.MainWindow)),
+        logWarning);
 }

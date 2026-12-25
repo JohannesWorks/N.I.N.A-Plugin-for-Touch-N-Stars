@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using EmbedIO;
 using EmbedIO.WebSockets;
@@ -13,12 +15,50 @@ namespace TouchNStars.Server.V3;
 /// <summary>Answers and errors of <c>/api/v3</c>: real status codes with <c>{ code, message }</c>.</summary>
 internal static class V3Http
 {
+    /// <summary>A command names things and sets values; images and files do not come this way.</summary>
+    public const int MaximumBody = 64 * 1024;
+    public const int MaximumText = 200;
+
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
     public static Task SendJson(IHttpContext context, string json)
     {
         context.Response.Headers.Set(HttpHeaderNames.CacheControl, "no-store");
         return context.SendStringAsync(json, MimeType.Json, Utf8NoBom);
+    }
+
+    /// <summary>The JSON body of a command.</summary>
+    public static async Task<T> ReadBody<T>(IHttpContext context) where T : class
+    {
+        await using Stream body = context.OpenRequestStream();
+        var buffer = new byte[MaximumBody + 1];
+        int length = await body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false);
+        if (length > MaximumBody)
+        {
+            // Unread data would make the system cut the connection before the answer arrives
+            await body.CopyToAsync(Stream.Null);
+            throw HttpException.BadRequest($"The body is larger than {MaximumBody} bytes");
+        }
+        try
+        {
+            return ContractJson.Deserialize<T>(buffer.AsSpan(0, length)) ?? throw new JsonException("The body is null");
+        }
+        catch (JsonException ex)
+        {
+            throw HttpException.BadRequest($"Invalid body: {ex.Message}");
+        }
+    }
+
+    public static void Require(string value, string field)
+    {
+        if (string.IsNullOrWhiteSpace(value)) throw HttpException.BadRequest($"The body needs a {field}");
+        if (value.Length > MaximumText) throw HttpException.BadRequest($"{field} is longer than {MaximumText} characters");
+    }
+
+    public static Task SendResult(IHttpContext context, CommandResult result)
+    {
+        context.Response.StatusCode = result.Status;
+        return SendJson(context, ContractJson.Serialize(result.Body));
     }
 
     /// <summary>To be thrown for a known address with a method it does not have.</summary>
@@ -50,7 +90,8 @@ internal static class V3Http
         // A request to /ws/events that is no WebSocket handshake
         if (exception is WebSocketException) return SendError(context, 400, "request.invalid", exception.Message);
 
-        Logger.Error($"v3: {context.Request.HttpMethod} {context.Request.Url.AbsolutePath} failed: {exception}");
+        // No error: on PINS every ERROR in the log can sound the alarm
+        Logger.Warning($"v3: {context.Request.HttpMethod} {context.Request.Url.AbsolutePath} failed: {exception}");
         return SendError(context, 500, "server.unexpected", exception.Message);
     }
 

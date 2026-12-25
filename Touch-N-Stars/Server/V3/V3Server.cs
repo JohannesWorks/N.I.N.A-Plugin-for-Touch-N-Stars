@@ -15,16 +15,25 @@ internal sealed class V3Server : IDisposable
 {
     private readonly LiveState state;
     private readonly List<ITopicSource> sources;
+    private readonly Dialogs dialogs;
+    private readonly RequestLog requests;
 
-    public V3Server(Mediators nina)
+    public V3Server(Mediators nina, IDialogHost dialogHost = null)
     {
         // No errors: on PINS every ERROR in the log can sound the alarm
         Action<string> logWarning = message => Logger.Warning(message);
         state = new LiveState(V3Platform.Capabilities, logWarning: logWarning);
-        sources = CreateSources(nina, state, logWarning);
+        dialogs = new Dialogs(dialogHost ?? V3Platform.CreateDialogHost(logWarning), state.Session);
+        requests = new RequestLog(logWarning);
+        sources =
+        [
+            .. CreateSources(nina, state, logWarning),
+            new PollingSource("dialogs", dialogs.ReadAsync, state, logWarning),
+            .. V3Platform.ApplicationSources(state, logWarning)
+        ];
     }
 
-    /// <summary>Everything this rig can report, one source per topic.</summary>
+    /// <summary>The devices of this rig, one source per topic.</summary>
     internal static List<ITopicSource> CreateSources(Mediators nina, LiveState state, Action<string> logWarning)
     {
         List<ITopicSource> sources =
@@ -51,7 +60,8 @@ internal sealed class V3Server : IDisposable
     /// <summary>Has to come before the module for "/api", which answers 404 for every address it does not know.</summary>
     public WebServer AddModules(WebServer server) => server
         .WithModule(new V3ApiModule("/api/v3")
-            .Add(() => new StateController(state)))
+            .Add(() => new StateController(state))
+            .Add(() => new DialogsController(dialogs, requests)))
         .WithModule(new EventSocketGuard("/ws/events"))
         .WithModule(new EventSocket("/ws/events", state)
             .HandleHttpException(V3Http.HandleHttpException)

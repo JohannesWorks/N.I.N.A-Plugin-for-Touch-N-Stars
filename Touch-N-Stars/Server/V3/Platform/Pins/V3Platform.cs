@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Equipment.MyFocuser;
 using NINA.Equipment.Interfaces.Mediator;
+using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
 
 namespace TouchNStars.Server.V3.Platform;
@@ -15,7 +16,9 @@ internal static class V3Platform
     {
         // IAdvancedGuider and IGuideCameraMediator, which PINS always exports to plugins
         ["nativeGuider"] = true,
-        ["guideCamera"] = true
+        ["guideCamera"] = true,
+        ["messages"] = true,
+        ["progress"] = true
     };
 
     public static bool? TempChangeRunning(ICameraMediator camera) => camera.TempChangeRunning;
@@ -30,4 +33,13 @@ internal static class V3Platform
     public static PinsFocuserFields PinsFields(FocuserInfo info) => new(info.CanReverse, info.Reverse, info.CanSetMaxStep, info.MaxStep);
 
     public static ICameraMediator GuideCamera(Mediators nina) => nina.GuideCamera;
+
+    /// <summary>What the application itself reports, apart from the dialogs.</summary>
+    public static IEnumerable<ITopicSource> ApplicationSources(LiveState state, Action<string> logWarning) =>
+    [
+        new MessagesSource(state, logWarning),
+        new PollingSource("progress", ProgressTopic.Read, state, logWarning)
+    ];
+
+    public static IDialogHost CreateDialogHost(Action<string> logWarning) => new DialogHost(logWarning);
 }
