@@ -44,7 +44,7 @@ namespace TouchNStars.Server {
             foreach (string endPoint in appEndPoints) {
                 WebServer = WebServer.WithModule(new RedirectModule("/" + endPoint, "/")); // redirect all reloads of the app to the root
             }
-            v3 = new V3Server(TouchNStars.Mediators.Camera);
+            v3 = new V3Server(TouchNStars.Mediators);
             WebServer = v3.AddModules(WebServer); // /api/v3 and /ws/events; before "/api"
             WebServer = WebServer.WithWebApi("/api", m => m
                 .WithController<AutofocusController>()   // Autofocus control
@@ -158,13 +158,14 @@ namespace TouchNStars.Server {
 
         public void Stop() {
             try {
+                // First: a failure in one of the other steps must not leave the topics registered with NINA
+                v3?.Dispose();
+                v3 = null;
 #if PINS
                 Services.Alarm.PinsAlarmService.Instance.Stop();
                 InternalGuiderService.Instance.StopWatching();
 #endif
                 FlatTargetNameService.Stop();
-                v3?.Dispose();
-                v3 = null;
                 apiToken?.Cancel();
                 foreach (HipsSurveyService survey in HipsSurveyService.All) {
                     survey.CancelDownload();

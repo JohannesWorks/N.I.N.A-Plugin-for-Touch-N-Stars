@@ -42,7 +42,7 @@ public sealed class V3ServerTests : IAsyncLifetime
 
     private readonly CancellationTokenSource lifetime = new();
     private readonly int port = TestPort.Free();
-    private readonly FakeCamera camera = new() { Info = FakeCamera.Connected() };
+    private readonly FakeRig rig = new();
     private readonly HttpClient http = new();
     private readonly OldController old = new();
     private V3Server v3 = null!;
@@ -53,14 +53,14 @@ public sealed class V3ServerTests : IAsyncLifetime
         http.BaseAddress = new Uri($"http://127.0.0.1:{port}/");
         server = new WebServer(o => o.WithUrlPrefix($"http://127.0.0.1:{port}/").WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule());
-        v3 = new V3Server(camera.Mediator);
+        v3 = new V3Server(rig.Mediators);
         server = v3.AddModules(server)
             .WithWebApi("/api", m => m.WithController(() => old))
             .WithWebApi("/broken", m => m.WithController<BrokenController>().HandleUnhandledException(V3Http.HandleException));
         _ = server.RunAsync(lifetime.Token);
         while (server.State != WebServerState.Listening) await Task.Delay(10);
         v3.Start();
-        await Until(async () => (await State())["topics"]!["camera"] != null);
+        await Until(async () => (await State())["topics"]!.AsObject().Count == rig.Devices.Count);
     }
 
     public Task DisposeAsync()
@@ -130,11 +130,11 @@ public sealed class V3ServerTests : IAsyncLifetime
         using ClientWebSocket socket = await Connect();
         JsonNode hello = (await Receive(socket))!;
         Assert.Equal("heartbeat", (string?)hello["type"]);
-        Assert.Equal(1, (long)hello["seq"]!);
+        Assert.Equal(rig.Devices.Count, (long)hello["seq"]!);
         Assert.Equal(session, (string?)hello["session"]);
 
-        camera.Info.Temperature = -10;
-        camera.Broadcast();
+        rig.Camera.Info.Temperature = -10;
+        rig.Camera.Broadcast();
         JsonNode changed;
         do changed = (await Receive(socket))!; while ((string?)changed["type"] == "heartbeat");
         changed["session"] = "b1f0c2d4e6a8";
@@ -279,13 +279,13 @@ public sealed class V3ServerTests : IAsyncLifetime
         => Assert.Contains("still here", await http.GetStringAsync("api/old"));
 
     [Fact]
-    public async Task A_stopped_plugin_closes_the_socket_and_lets_go_of_the_camera()
+    public async Task A_stopped_plugin_closes_the_socket_and_lets_go_of_the_devices()
     {
         using ClientWebSocket socket = await Connect();
         await Receive(socket);
         v3.Dispose();
         await Assert.ThrowsAnyAsync<WebSocketException>(async () => { while (await Receive(socket) != null) { } });
-        Assert.Empty(camera.Consumers);
+        Assert.All(rig.Devices.Values, device => Assert.Equal(0, device.ConsumerCount));
     }
 }
 

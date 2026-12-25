@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using NINA.Equipment.Equipment.MyCamera;
+using NINA.Equipment.Equipment.MyFocuser;
 using NINA.Equipment.Interfaces.Mediator;
+using TouchNStars.Server.V3.Domains;
 
 namespace TouchNStars.Server.V3.Platform;
 
@@ -24,4 +26,8 @@ internal static class V3Platform
     /// </summary>
     public static bool AtTargetTemp(CameraInfo info, bool? tempChangeRunning) =>
         info.CoolerOn && tempChangeRunning != true && Math.Abs(info.Temperature - info.TemperatureSetPoint) <= 1;
+
+    public static PinsFocuserFields PinsFields(FocuserInfo info) => new(info.CanReverse, info.Reverse, info.CanSetMaxStep, info.MaxStep);
+
+    public static ICameraMediator GuideCamera(Mediators nina) => nina.GuideCamera;
 }

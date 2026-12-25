@@ -15,11 +15,20 @@ using Xunit;
 namespace TouchNStars.Tests.V3;
 
 /// <summary>The camera mediator as far as the topic uses it.</summary>
-internal sealed class FakeCamera
+internal sealed class FakeCamera : IFakeDevice
 {
-    public FakeCamera()
+    private readonly string? name;
+
+    public FakeCamera() : this(handler => InterfaceFake.Create<ICameraMediator>(handler))
     {
-        Mediator = InterfaceFake.Create<ICameraMediator>((method, args) =>
+    }
+
+    /// <param name="create">Creates the mediator from its handler; PINS has a second kind of camera mediator.</param>
+    /// <param name="name">Replaces the name of the connected camera, to tell two of them apart.</param>
+    public FakeCamera(Func<Func<MethodInfo, object?[]?, object?>, ICameraMediator> create, string? name = null)
+    {
+        this.name = name;
+        Mediator = create((method, args) =>
         {
             switch (method.Name)
             {
@@ -32,10 +41,12 @@ internal sealed class FakeCamera
                     TempChangeRunningReads++;
                     return TempChangeRunning;
                 case "RegisterConsumer":
+                    if (RegisterFails) throw new InvalidOperationException("driver gone");
                     Consumers.Add((ICameraConsumer)args![0]!);
                     ((ICameraConsumer)args[0]!).UpdateDeviceInfo(Info);
                     return null;
                 case "RemoveConsumer":
+                    if (UnregisterFails) throw new InvalidOperationException("driver gone");
                     Consumers.Remove((ICameraConsumer)args![0]!);
                     return null;
                 default: return null;
@@ -50,9 +61,21 @@ internal sealed class FakeCamera
     public bool TempChangeRunning { get; set; } = true;
     public int TempChangeRunningReads { get; private set; }
     public bool ReadFails { get; set; }
+    public bool RegisterFails { get; set; }
+    public bool UnregisterFails { get; set; }
+    public int ConsumerCount => Consumers.Count;
 
     /// <summary>Runs in the middle of a copy: after the temperatures were taken, before the target.</summary>
     public Action? WhileReading { get; set; }
+
+    public void Use(bool connected)
+    {
+        ReadFails = false;
+        Info = connected ? Connected() : Disconnected();
+        if (connected && name != null) Info.DisplayName = name;
+    }
+
+    public void Break() => ReadFails = true;
 
     public void Broadcast() => Consumers.ToList().ForEach(c => c.UpdateDeviceInfo(Info));
 
@@ -248,7 +271,7 @@ public class CameraTopicTests
         using EventSubscription client = state.Subscribe();
         client.Messages.TryRead(out _);
         var camera = new FakeCamera { Info = FakeCamera.Connected() };
-        using var source = new CameraSource(camera.Mediator, state, Assert.Fail);
+        using var source = new CameraSource("camera", camera.Mediator, state, Assert.Fail);
         source.Start();
 
         // Changed after the callback, before the publisher runs; no new callback
@@ -273,7 +296,7 @@ public class CameraTopicTests
     {
         using var state = new LiveState(V3Platform.Capabilities, new ManualTimeProvider());
         var camera = new FakeCamera();
-        var source = new CameraSource(camera.Mediator, state, Assert.Fail);
+        var source = new CameraSource("camera", camera.Mediator, state, Assert.Fail);
         Assert.Empty(camera.Consumers);
         source.Start();
         Assert.Single(camera.Consumers);
@@ -288,7 +311,7 @@ public class CameraTopicTests
         var time = new ManualTimeProvider();
         using var state = new LiveState(V3Platform.Capabilities, time);
         var camera = new FakeCamera();
-        using var source = new CameraSource(camera.Mediator, state, Assert.Fail);
+        using var source = new CameraSource("camera", camera.Mediator, state, Assert.Fail);
         using var copying = new ManualResetEventSlim();
         using var goOn = new ManualResetEventSlim();
         camera.WhileReading = () =>
@@ -317,7 +340,7 @@ public class CameraTopicTests
         var log = new List<string>();
         using var state = new LiveState(V3Platform.Capabilities, new ManualTimeProvider());
         var camera = new FakeCamera { ReadFails = true };
-        using var source = new CameraSource(camera.Mediator, state, log.Add);
+        using var source = new CameraSource("camera", camera.Mediator, state, log.Add);
         source.Start();
         for (int i = 0; i < 5; i++) camera.Broadcast();
         Assert.Contains("driver gone", Assert.Single(log));
@@ -335,7 +358,7 @@ public class CameraTopicTests
         var time = new ManualTimeProvider();
         using var state = new LiveState(V3Platform.Capabilities, time);
         var camera = new FakeCamera { ReadFails = true };
-        using var source = new CameraSource(camera.Mediator, state, _ => { });
+        using var source = new CameraSource("camera", camera.Mediator, state, _ => { });
         source.Start();
         time.Run();
         ContractFixtures.AssertMatches("topics/camera.error.json", Topic(state));

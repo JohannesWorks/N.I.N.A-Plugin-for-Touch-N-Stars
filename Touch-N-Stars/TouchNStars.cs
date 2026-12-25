@@ -61,7 +61,8 @@ namespace TouchNStars {
         IDomeMediator dome = null,
         ISwitchMediator switchMediator = null,
         IWeatherDataMediator weatherData = null,
-        IPlateSolverFactory plateSolverFactory = null
+        IPlateSolverFactory plateSolverFactory = null,
+        IDomeFollower domeFollower = null
 #if PINS
         , IGuideCameraMediator guideCamera = null
 #endif
@@ -97,6 +98,7 @@ namespace TouchNStars {
         public readonly ISafetyMonitorMediator SafetyMonitor = safetyMonitor;
         public readonly IRotatorMediator Rotator = rotator;
         public readonly IDomeMediator Dome = dome;
+        public readonly IDomeFollower DomeFollower = domeFollower;
         public readonly ISwitchMediator Switch = switchMediator;
         public readonly IWeatherDataMediator WeatherData = weatherData;
 #if PINS
@@ -153,7 +155,8 @@ namespace TouchNStars {
                     IRotatorMediator rotatorMediator,
                     IDomeMediator domeMediator,
                     ISwitchMediator switchMediator,
-                    IWeatherDataMediator weatherDataMediator
+                    IWeatherDataMediator weatherDataMediator,
+                    IDomeFollower domeFollower
 #if PINS
                     , IGuideCameraMediator guideCameraMediator
 #endif
@@ -194,7 +197,8 @@ namespace TouchNStars {
                             domeMediator,
                             switchMediator,
                             weatherDataMediator,
-                            plateSolverFactory
+                            plateSolverFactory,
+                            domeFollower
 #if PINS
                             , guideCameraMediator
 #endif

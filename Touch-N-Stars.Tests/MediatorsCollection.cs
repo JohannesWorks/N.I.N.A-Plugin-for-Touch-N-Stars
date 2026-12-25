@@ -16,11 +16,14 @@ internal sealed class MediatorsScope : IDisposable
     private static readonly PropertyInfo Property = typeof(TouchNStars).GetProperty(nameof(TouchNStars.Mediators))!;
     private readonly object? previous = Property.GetValue(null);
 
-    public MediatorsScope(params object[] services)
+    public MediatorsScope(params object[] services) => Property.SetValue(null, Create(services));
+
+    /// <summary>Mediators with these services; those not given are null.</summary>
+    public static Mediators Create(params object[] services)
     {
         object?[] arguments = typeof(Mediators).GetConstructors().Single().GetParameters()
             .Select(p => services.FirstOrDefault(p.ParameterType.IsInstanceOfType)).ToArray();
-        Property.SetValue(null, Activator.CreateInstance(typeof(Mediators), arguments));
+        return (Mediators)Activator.CreateInstance(typeof(Mediators), arguments)!;
     }
 
     public void Dispose() => Property.SetValue(null, previous);

@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using NINA.Equipment.Equipment.MyCamera;
+using NINA.Equipment.Equipment.MyFocuser;
 using NINA.Equipment.Interfaces.Mediator;
+using TouchNStars.Server.V3.Domains;
 
 namespace TouchNStars.Server.V3.Platform;
 
@@ -19,4 +21,9 @@ internal static class V3Platform
 
     /// <summary>As the ninaAPI for NINA has it.</summary>
     public static bool AtTargetTemp(CameraInfo info, bool? tempChangeRunning) => info.Temperature == info.TemperatureSetPoint;
+
+    public static PinsFocuserFields PinsFields(FocuserInfo info) => null;
+
+    /// <summary>NINA has one camera only.</summary>
+    public static ICameraMediator GuideCamera(Mediators nina) => null;
 }
