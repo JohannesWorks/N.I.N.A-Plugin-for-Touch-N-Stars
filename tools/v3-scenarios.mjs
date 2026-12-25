@@ -1,15 +1,18 @@
 // Plays the situations of docs/rebuild/TESTING.md (app repository) through against a running NINA or PINS, idle and
 // during an exposure. SENDS COMMANDS through the ninaAPI, so it only accepts a camera whose name contains "simulator".
 //
-//   node tools/v3-scenarios.mjs <host> [pluginPort=5000]
+//   node tools/v3-scenarios.mjs <host> [pluginPort=5000] [simulator, e.g. http://127.0.0.1:11111] [only]
+//
+// With the address of tools/alpaca-sim, whose camera has to be the selected one, it also pulls the cable and lets the
+// camera fail. The last argument runs only the situations whose name contains it.
 //
 // Exit code 0: every state was right. 1: at least one was not. 2: could not run.
 import net from 'node:net';
 import { SILENCE_MS, V3Client, differences, exit, getJson, now, sleep } from './v3-client.mjs';
 
-const [host, pluginPort = '5000'] = process.argv.slice(2);
+const [host, pluginPort = '5000', simulator, only = ''] = process.argv.slice(2);
 if (!host) {
-  console.error('usage: node tools/v3-scenarios.mjs <host> [pluginPort]');
+  console.error('usage: node tools/v3-scenarios.mjs <host> [pluginPort] [simulator] [only]');
   process.exit(2);
 }
 const address = `${host}:${pluginPort}`;
@@ -51,6 +54,7 @@ async function agree(client) {
 }
 
 async function scenario(name, run) {
+  if (!name.includes(only)) return;
   const client = new V3Client(address);
   try {
     const detail = await run(client);
@@ -156,7 +160,8 @@ if (CanSetTemperature) {
     const reached = await until('shows the target as reached', () => camera(app)?.AtTargetTemp === true, 60000);
     await agree(app);
     await command('warm?minutes=0');
-    await until('shows the cooler off', () => camera(app)?.CoolerOn === false, 60000);
+    // NINA warms up to 20 °C and then waits on purpose before it turns the cooler off, about two minutes in all.
+    await until('shows the cooler off', () => camera(app)?.CoolerOn === false, 180000);
     return `${target} °C after ${(reached / 1000).toFixed(1)} s`;
   });
 } else {
@@ -252,6 +257,65 @@ await scenario('S6 network silent during an exposure that ends meanwhile', async
     tunnel.close();
   }
 });
+
+if (simulator) {
+  const sim = async (path, body) => {
+    const response = await fetch(`${simulator}/sim/${path}`, body && { method: 'POST', body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(`${path}: ${await response.text()}`);
+    return response.json();
+  };
+
+  await scenario('S2 temperature changes by itself while the app is closed', async (app) => {
+    await open(app);
+    app.stop();
+    await sim('set', { temperature: 3, ambient: 3 });
+    await open(app);
+    await until('shows 3 °C', () => camera(app)?.Temperature === 3);
+    await agree(app);
+    await sim('reset', {});
+  });
+
+  await scenario('S6 one exposure is started exactly once, although the app connects anew', async (app) => {
+    const started = async () => (await sim('state')).calls['PUT startexposure'] ?? 0;
+    const count = await started();
+    await open(app);
+    await expose(5);
+    for (let i = 0; i < 3; i++) {
+      app.stop();
+      await sleep(300);
+      await open(app);
+    }
+    await idle();
+    await until('shows idle', () => camera(app)?.IsExposing === false);
+    const times = (await started()) - count;
+    if (times !== 1) throw new Error(`the camera was told ${times} times`);
+  });
+
+  await scenario('S7 temperature cannot be read any more', async (app) => {
+    await open(app);
+    await sim('fail', { member: 'ccdtemperature', times: 'always', errorMessage: 'sensor gone' });
+    await sleep(5000);
+    await agree(app);
+    await sim('reset', {});
+  });
+
+  await scenario('S7 cable pulled during an exposure and plugged in again', async (app) => {
+    await open(app);
+    await expose(30);
+    await until('shows exposing', () => camera(app)?.IsExposing === true);
+    await sim('unplug', {});
+    const gone = await until('NINA gives the camera up', async () => !(await cameraInfo()).Connected, 60000);
+    await until('shows disconnected', () => camera(app)?.Connected === false);
+    await agree(app);
+    await sim('plug', {});
+    await command('connect');
+    await until('shows connected', () => camera(app)?.Connected === true, 20000);
+    await until('shows idle', () => camera(app)?.IsExposing === false, 15000);
+    return `NINA noticed after ${(gone / 1000).toFixed(1)} s`;
+  });
+  await sim('plug', {});
+  await sim('reset', {});
+}
 
 if (!wasConnected) await command('disconnect');
 const wrong = results.filter((result) => !result).length;
