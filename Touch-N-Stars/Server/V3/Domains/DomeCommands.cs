@@ -19,7 +19,8 @@ internal sealed record AzimuthResult([property: JsonPropertyName("azimuth")] dou
 /// Shutter and dome move on their own, so both can be under way at once. Not kept from anything by a running sequence:
 /// a roof has to close at any time. What must not happen at the same time is in <see cref="DomeInterlock"/>.
 /// </summary>
-internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls drivers)
+/// <param name="isSecuring">Whether the shutdown at the end of the night runs: nothing opens the roof then.</param>
+internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls drivers, Func<bool> isSecuring)
 {
     private const string Topic = "dome";
     private const string Shutter = "dome.shutter";
@@ -147,6 +148,8 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
                 throw new JobFailedException($"{Topic}.notReached", "The shutter was closed before the opening began");
             }
             token.ThrowIfCancellationRequested();
+            // It may have begun while this one waited, and first stops the sequence before it comes to the roof
+            if (isSecuring()) throw new JobFailedException($"{Topic}.busy", Securing);
             Volatile.Write(ref isSent, true);
             Opens();
             try
@@ -166,8 +169,32 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
         {
             if (CheckShutter() is { } refusal) return refusal;
             before = ReadShutter();
-            return Refuse(DomeIntent.Open);
+            if (Refuse(DomeIntent.Open) is { } inTheWay) return inTheWay;
+            if (isSecuring()) return Jobs.Busy(Topic, Securing);
+            // First known to the shutdown, then asked again: one that begins just now either finds the opening or is seen here
+            _ = StoppableWork.DomeOpening.RunAsync(CancellationToken.None, UntilOpeningEnds);
+            return isSecuring() ? Jobs.Busy(Topic, Securing) : null;
         });
+    }
+
+    private const string Securing = "The shutdown at the end of the night is running";
+
+    /// <summary>
+    /// Ends when the opening has, and NINA knows where it has left the shutter: the shutdown closes the roof only if NINA does not
+    /// believe that it is closed already.
+    /// </summary>
+    /// <param name="stop">Ends the opening, whether it waits or moves the shutter.</param>
+    private async Task<bool> UntilOpeningEnds(CancellationToken stop)
+    {
+        Task returned = jobs.Returned(OpenJob);
+        await using CancellationTokenRegistration stopping = stop.Register(() => jobs.CancelTypes(OpenJob));
+        await returned.ConfigureAwait(false);
+        // Also after the one before: this one has taken its place in the list of the shutdown
+        if (!HasJustOpened()) return true;
+        // It may have begun to open and not say so yet
+        await LookWhile(shutter => shutter == ShutterState.ShutterClosed, BeginsWithin, CancellationToken.None).ConfigureAwait(false);
+        await LookWhile(shutter => shutter == ShutterState.ShutterOpening || shutter != Info.ShutterStatus, NewsWithin, CancellationToken.None).ConfigureAwait(false);
+        return true;
     }
 
     private void Opens()

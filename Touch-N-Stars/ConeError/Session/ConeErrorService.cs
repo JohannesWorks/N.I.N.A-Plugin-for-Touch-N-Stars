@@ -103,6 +103,9 @@ public sealed class ConeErrorService
     private bool starting;
     private bool abortWhileStarting;
 
+    /// <summary>What is starting is a measurement, not the daytime check, which moves nothing by itself.</summary>
+    private bool startingMeasurement;
+
     public ConeErrorService(Func<IConeEnvironment> environment, ConeErrorStore store, bool backgroundLoops = true)
     {
         this.environment = environment;
@@ -161,7 +164,9 @@ public sealed class ConeErrorService
 
     #region Preconditions
 
-    public Preconditions GetPreconditions(DateTime? clientUtc)
+    public Preconditions GetPreconditions(DateTime? clientUtc) => GetPreconditions(clientUtc, IsActive);
+
+    private Preconditions GetPreconditions(DateTime? clientUtc, bool sessionActive)
     {
         IConeEnvironment env = environment();
         MountSnapshot mount = SafeSnapshot(env.Mount);
@@ -170,7 +175,6 @@ public sealed class ConeErrorService
         ObservatoryState state = env.Observatory.State();
         TimeCheck time = CheckTime(env.Clock.UtcNow, clientUtc, mount, profile);
         RestoreJournal journal = Store.LoadJournal();
-        bool sessionActive = IsSessionActive();
 
         var common = new List<string>();
         var auto = new List<string>();
@@ -452,9 +456,32 @@ public sealed class ConeErrorService
             {
                 throw new ConeErrorException("Busy", "A cone error session is already running.");
             }
+
+            // from here on an abort is remembered: the checks below take a while
+            starting = true;
+            startingMeasurement = true;
+            abortWhileStarting = false;
         }
 
-        Preconditions pre = GetPreconditions(null);
+        try
+        {
+            return StartPlanned(env, planned.Request, planned.Response, acknowledgePointingModel);
+        }
+        finally
+        {
+            lock (sync)
+            {
+                starting = false;
+                startingMeasurement = false;
+                abortWhileStarting = false;
+            }
+        }
+    }
+
+    private SessionStatus StartPlanned(IConeEnvironment env, AutoPlanRequest request, AutoPlanResponse confirmed, bool acknowledgePointingModel)
+    {
+        // the start itself is no session that could own a leftover journal
+        Preconditions pre = GetPreconditions(null, sessionActive: false);
         if (pre.AutoBlockers.Count > 0)
         {
             throw new ConeErrorException("PreconditionsNotMet", string.Join(" ", pre.AutoBlockers));
@@ -467,8 +494,7 @@ public sealed class ConeErrorService
         }
 
         ConeErrorSettings settings = Store.LoadSettings();
-        AutoPlanRequest request = planned.Request;
-        request.Declination = planned.Response.Plan.DeclinationDegrees;
+        request.Declination = confirmed.Plan.DeclinationDegrees;
         AutoPlanResponse fresh = BuildAutoPlan(env, request, settings, pre);
         if (!fresh.Plan.Ok)
         {
@@ -476,9 +502,9 @@ public sealed class ConeErrorService
         }
 
         // the confirmed envelope is never widened silently
-        if (fresh.Plan.MaxAbsHourAngleDegrees > planned.Response.Plan.MaxAbsHourAngleDegrees + 1e-6
-            || fresh.Plan.NormalSidesOnly != planned.Response.Plan.NormalSidesOnly
-            || fresh.Repetitions != planned.Response.Repetitions)
+        if (fresh.Plan.MaxAbsHourAngleDegrees > confirmed.Plan.MaxAbsHourAngleDegrees + 1e-6
+            || fresh.Plan.NormalSidesOnly != confirmed.Plan.NormalSidesOnly
+            || fresh.Repetitions != confirmed.Repetitions)
         {
             throw new ConeErrorException("PlanChanged", "The plan changed since it was confirmed; plan again.");
         }
@@ -500,7 +526,7 @@ public sealed class ConeErrorService
                 Timing = fresh.Timing,
                 Limits = Limits(settings, pre.Profile, driver.Limits, settings.AutoMinAltitudeDegrees),
                 LatitudeDegrees = pre.Profile.Latitude,
-                MaxAbsHourAngleDegrees = planned.Response.Plan.MaxAbsHourAngleDegrees,
+                MaxAbsHourAngleDegrees = confirmed.Plan.MaxAbsHourAngleDegrees,
                 AskPierLabels = fresh.AskPierLabels,
                 NormalSidesOnly = fresh.Plan.NormalSidesOnly,
                 MountKey = key,
@@ -511,16 +537,17 @@ public sealed class ConeErrorService
 
         lock (sync)
         {
-            if (IsSessionActive())
+            if (abortWhileStarting)
             {
-                throw new ConeErrorException("Busy", "A cone error session is already running.");
+                throw new ConeErrorException("Aborted", "Aborted while the measurement was starting; the mount was not moved.");
             }
 
+            // started within the lock: an abort finds either the start or the running session
             auto = session;
             manual = null;
+            session.Start();
         }
 
-        session.Start();
         return session.GetStatus();
     }
 
@@ -599,13 +626,7 @@ public sealed class ConeErrorService
     /// <summary>Stops the mount at once and ends whatever runs (restores on the way out).</summary>
     public SessionStatus Abort()
     {
-        AutoMeasurementSession a;
-        ManualFlipSession m;
-        lock (sync)
-        {
-            a = auto;
-            m = manual;
-        }
+        (AutoMeasurementSession a, ManualFlipSession m) = SessionsToEnd();
 
         if (a != null && !a.Finished)
         {
@@ -616,15 +637,6 @@ public sealed class ConeErrorService
         {
             Task end = m.AbortAsync();
             end.ContinueWith(t => Logger.Error($"ConeError: ending the daytime check failed: {t.Exception}"), TaskContinuationOptions.OnlyOnFaulted);
-        }
-
-        lock (sync)
-        {
-            if (starting)
-            {
-                // the daytime check is just beginning: it is ended as soon as it has begun
-                abortWhileStarting = true;
-            }
         }
 
         if ((a == null || a.Finished) && (m == null || m.Finished))
@@ -641,6 +653,51 @@ public sealed class ConeErrorService
         }
 
         return Status();
+    }
+
+    /// <summary>The sessions to end now. One that is just starting is ended by its own start.</summary>
+    private (AutoMeasurementSession Auto, ManualFlipSession Manual) SessionsToEnd()
+    {
+        lock (sync)
+        {
+            abortWhileStarting |= starting;
+            return (auto, manual);
+        }
+    }
+
+    /// <summary>Whether a measurement runs or a move of the daytime check is under way.</summary>
+    public bool MovesMount
+    {
+        get
+        {
+            lock (sync)
+            {
+                return startingMeasurement || (auto != null && !auto.Finished) || (manual != null && !manual.Finished && manual.IsMoving);
+            }
+        }
+    }
+
+    /// <summary>
+    /// For the stop button of the mount: ends a measurement, but of the daytime check only the move, as its user goes on
+    /// centering by hand. Unlike <see cref="Abort"/> it sends no stop itself, as that of the button is on its way.
+    /// </summary>
+    public void StopMoving()
+    {
+        AutoMeasurementSession a;
+        ManualFlipSession m;
+        lock (sync)
+        {
+            abortWhileStarting |= startingMeasurement;
+            a = auto;
+            m = manual;
+        }
+
+        if (a != null && !a.Finished)
+        {
+            a.AbortStopped();
+        }
+
+        m?.CancelMove();
     }
 
     /// <summary>Applies a leftover restore journal: settings only (preferred pier side, tracking), never a move.</summary>
@@ -719,13 +776,7 @@ public sealed class ConeErrorService
     {
         try
         {
-            AutoMeasurementSession a;
-            ManualFlipSession m;
-            lock (sync)
-            {
-                a = auto;
-                m = manual;
-            }
+            (AutoMeasurementSession a, ManualFlipSession m) = SessionsToEnd();
 
             // one budget, long enough for a running move to end (up to 15 s) and the INDI confirmation (up to 10 s)
             a?.Abort();

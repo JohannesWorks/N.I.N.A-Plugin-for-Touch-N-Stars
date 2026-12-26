@@ -68,6 +68,10 @@ public sealed class InternalGuiderService
     private int calibrationSlewRunning;
     // 1 while a Guiding Coach start slews to the calibration position (Stop cancels it).
     private int coachSlewRunning;
+    // A stop that came before the coach's call had its token
+    private bool coachSlewStopped;
+    // A start is reserved together with its token: a stop finds both or neither.
+    private readonly object startGate = new();
 
     /// <param name="internalGuiderProvider">The internal guider, also while it is not connected (pins exports it to plugins).</param>
     /// <param name="telescopeProvider">The mount, for the slew to the calibration position.</param>
@@ -94,9 +98,10 @@ public sealed class InternalGuiderService
 
     /// <summary>
     /// True while a guiding start issued through this API (calibration slew, calibration, settling) or a Guiding Coach
-    /// start slew runs; <see cref="CancelGuidingStart"/> ends both.
+    /// start slew runs; <see cref="CancelGuidingStart"/> ends both. A slew that was cancelled counts until it has really
+    /// ended: it still stops the mount then, which must not hit the next movement.
     /// </summary>
-    public bool GuidingStartInProgress => Volatile.Read(ref guidingStartCts) != null || Volatile.Read(ref coachSlewRunning) != 0;
+    public bool GuidingStartInProgress => Volatile.Read(ref guidingStartCts) != null || CalibrationSlewInProgress;
 
     /// <summary>True while a dark library build started through this API runs.</summary>
     public bool DarksInProgress => Volatile.Read(ref darksCts) != null;
@@ -476,17 +481,21 @@ public sealed class InternalGuiderService
     /// <returns>False while a slew to the calibration position runs; nothing is started then.</returns>
     public bool StartGuidingInBackground(bool forceCalibration, CalibrationSlewSide? calibrationSlew = null)
     {
-        bool rejected = calibrationSlew.HasValue
-            ? Interlocked.CompareExchange(ref calibrationSlewRunning, 1, 0) != 0
-            : CalibrationSlewInProgress;
-        if (rejected) return false;
-
         IGuiderMediator mediator = Mediator;
         ITelescopeMediator telescope = Telescope;
         var cts = new CancellationTokenSource();
         // A start still in flight is not cancelled: the guider lets the newer one carry on and gives both its outcome.
         // Cancelling it would stop capturing under the newer one.
-        Interlocked.Exchange(ref guidingStartCts, cts);
+        lock (startGate)
+        {
+            if (CalibrationSlewInProgress)
+            {
+                cts.Dispose();
+                return false;
+            }
+            if (calibrationSlew.HasValue) Volatile.Write(ref calibrationSlewRunning, 1);
+            Volatile.Write(ref guidingStartCts, cts);
+        }
 
         _ = Task.Run(async () =>
         {
@@ -500,6 +509,8 @@ public sealed class InternalGuiderService
                     // No guide exposures during the slew: the star would be lost anyway, and the calibration picks a new one.
                     await mediator.StopGuiding(cts.Token).ConfigureAwait(false);
                     await CalibrationSlew.SlewAsync(telescope, calibrationSlew.Value, cts.Token).ConfigureAwait(false);
+                    // Released here, and in the finally only if it did not come this far: by then the slew of a newer
+                    // calibration may hold it.
                     slewing = false;
                     Interlocked.Exchange(ref calibrationSlewRunning, 0);
                 }
@@ -520,7 +531,7 @@ public sealed class InternalGuiderService
             }
             finally
             {
-                if (calibrationSlew.HasValue) Interlocked.Exchange(ref calibrationSlewRunning, 0);
+                if (slewing) Interlocked.Exchange(ref calibrationSlewRunning, 0);
                 Interlocked.CompareExchange(ref guidingStartCts, null, cts);
                 cts.Dispose();
             }
@@ -531,13 +542,28 @@ public sealed class InternalGuiderService
 
     /// <summary>
     /// Cancels a pending start (calibration/settling) issued through this API, and a Guiding Coach start while it slews
-    /// to the calibration position (Stop cancels that slew like the one before a calibration).
+    /// to the calibration position (Stop cancels that slew like the one before a calibration). Returns at once, whatever
+    /// the drivers do: NINA stops the mount within the cancellation.
     /// </summary>
     public void CancelGuidingStart()
     {
-        CancellationTokenSource cts = Interlocked.Exchange(ref guidingStartCts, null);
-        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
-        if (Volatile.Read(ref coachSlewRunning) != 0) CancelSlot(coachStartSlot);
+        lock (startGate)
+        {
+            CancellationTokenSource cts = Interlocked.Exchange(ref guidingStartCts, null);
+            if (cts != null) RequestCancel(cts);
+            if (Volatile.Read(ref coachSlewRunning) == 0) return;
+            coachSlewStopped = true;
+            CancelSlot(coachStartSlot);
+        }
+    }
+
+    /// <summary>For the stop of the mount: ends a slew to the calibration position and what was to follow it, but no other start.</summary>
+    public void CancelCalibrationSlew()
+    {
+        lock (startGate)
+        {
+            if (CalibrationSlewInProgress) CancelGuidingStart();
+        }
     }
 
     /// <summary>
@@ -663,9 +689,14 @@ public sealed class InternalGuiderService
     {
         if (slew.HasValue)
         {
-            if (Interlocked.CompareExchange(ref calibrationSlewRunning, 1, 0) != 0) return (GuiderCallOutcome.Busy(), null);
-            // Set before the call is queued, so a Stop right after the request already cancels the slew.
-            Interlocked.Exchange(ref coachSlewRunning, 1);
+            lock (startGate)
+            {
+                if (CalibrationSlewInProgress) return (GuiderCallOutcome.Busy(), null);
+                // Set before the call is queued, so a Stop right after the request already cancels the slew.
+                Volatile.Write(ref calibrationSlewRunning, 1);
+                Volatile.Write(ref coachSlewRunning, 1);
+                coachSlewStopped = false;
+            }
         }
 
         AdvancedCoachStartResult result = null;
@@ -676,6 +707,11 @@ public sealed class InternalGuiderService
                 string slewError = null;
                 try
                 {
+                    // From here on a stop finds the token
+                    lock (startGate)
+                    {
+                        if (coachSlewStopped) throw new OperationCanceledException();
+                    }
                     // Stops guiding and its exposures; the coach picks a new star where the mount stops.
                     IGuiderMediator mediator = Mediator;
                     if (mediator != null && !await mediator.StopGuiding(ct).ConfigureAwait(false))
@@ -765,10 +801,16 @@ public sealed class InternalGuiderService
     private static bool CancelSlot(OperationSlot slot)
     {
         CancellationTokenSource cts = Volatile.Read(ref slot.Cts);
-        if (cts == null) return false;
+        return cts != null && RequestCancel(cts);
+    }
+
+    /// <summary>The token is cancelled when this returns, its callbacks run on another thread. False when the call has just ended.</summary>
+    private static bool RequestCancel(CancellationTokenSource cts)
+    {
         try
         {
-            cts.Cancel();
+            _ = cts.CancelAsync().ContinueWith(t => Logger.Warning($"InternalGuider: a cancellation callback failed: {t.Exception?.GetBaseException().Message}"),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             return true;
         }
         catch (ObjectDisposedException)

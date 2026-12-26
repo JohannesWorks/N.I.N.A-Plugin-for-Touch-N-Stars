@@ -17,7 +17,14 @@ internal sealed class FakeDriverInspector : IMountDriverInspector
     public MountLimits Limits { get; set; } = MountLimits.None;
     public PointingModelInfo Model { get; set; } = new(PointingModelState.None, 0, "all OnStep model terms are 0");
 
-    public MountDriverInfo Inspect() => new("fake", PierSide, Limits, Model);
+    /// <summary>Called with every question to the driver; can block.</summary>
+    public Action? Inspecting { get; set; }
+
+    public MountDriverInfo Inspect()
+    {
+        Inspecting?.Invoke();
+        return new("fake", PierSide, Limits, Model);
+    }
 }
 
 internal sealed class FakeObservatory : IObservatory
@@ -178,6 +185,72 @@ public class ConeErrorApiTests
         (_, JObject results) = await host.Get("results");
         Assert.Single((JArray)results["response"]!);
         Assert.Contains("test|Fake mount", rig.Store.LoadSettings().VerifiedPierLabels);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the stop button of the mount
+    public async Task AnAbortDuringTheStartIsNotLost(bool stopsMount)
+    {
+        using var rig = new AutoRig();
+        rig.Store.SaveSettings(new ConeErrorSettings { VerifiedPierLabels = { "test|Fake mount" } });
+        using var host = new ConeErrorApiHost(rig);
+        string planId = await Plan(host);
+        using var inspecting = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        host.Driver.Inspecting = () => { inspecting.Set(); goOn.Wait(TimeSpan.FromSeconds(10)); };
+        Task<(int Status, JObject Json)> start = host.Post("auto/start", new { planId });
+        Assert.True(await Task.Run(() => inspecting.Wait(TimeSpan.FromSeconds(10))));
+
+        Assert.True(host.Service.MovesMount);
+        if (stopsMount) host.Service.StopMoving();
+        else Assert.Equal(200, (await host.Post("abort")).Status);
+        goOn.Set();
+
+        (int status, JObject json) = await start;
+        Assert.Equal(409, status);
+        Assert.Equal("Aborted", (string?)json["code"]);
+        Assert.False(host.Service.IsActive);
+        Assert.Empty(rig.Mount.Slews);
+
+        // The next one starts as usual
+        host.Driver.Inspecting = null;
+        Assert.Equal(200, (await host.Post("auto/start", new { planId = await Plan(host) })).Status);
+        await host.WaitForPhase("Complete");
+    }
+
+    [Fact]
+    public async Task ALeftoverJournalStillKeepsAMeasurementFromStarting()
+    {
+        using var rig = new AutoRig();
+        using var host = new ConeErrorApiHost(rig);
+        string planId = await Plan(host);
+        rig.Store.SaveJournal(new RestoreJournal { CreatedUtc = rig.Clock.UtcNow, Mode = "auto", PreferredPierSide = "Best" });
+
+        (int status, JObject json) = await host.Post("auto/start", new { planId });
+
+        Assert.Equal(409, status);
+        Assert.Equal("PreconditionsNotMet", (string?)json["code"]);
+        Assert.Empty(rig.Mount.Slews);
+    }
+
+    [Fact]
+    public async Task TheStopButtonOfTheMountEndsAMeasurementAndSendsNothingWithoutOne()
+    {
+        using var rig = new AutoRig();
+        var slewing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Mount.OnSlew = async (_, token) => { slewing.TrySetResult(); await Task.Delay(Timeout.Infinite, token); };
+        rig.Store.SaveSettings(new ConeErrorSettings { VerifiedPierLabels = { "test|Fake mount" } });
+        using var host = new ConeErrorApiHost(rig);
+        host.Service.StopMoving();
+        Assert.Equal(0, rig.Mount.StopCount);
+
+        await host.Post("auto/start", new { planId = await Plan(host) });
+        await slewing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        host.Service.StopMoving();
+
+        await host.WaitForPhase("Aborted");
+        Assert.Single(rig.Mount.Slews);
     }
 
     [Fact]

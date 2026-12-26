@@ -217,17 +217,23 @@ public partial class InternalGuiderController : WebApiController
     [Route(HttpVerbs.Post, "/internal-guider/loop")]
     public Task Loop() => RunAction("loop", (guider, ct) => guider.StartLooping(ct));
 
-    /// <summary>POST /api/internal-guider/stop - stop guiding (through NINA) and stop all exposures.</summary>
+    /// <summary>
+    /// POST /api/internal-guider/stop - stop guiding (through NINA) and stop all exposures. Ends a slew to the calibration
+    /// position also when the guider is no longer connected (the answer is NotAvailable then).
+    /// </summary>
     [Route(HttpVerbs.Post, "/internal-guider/stop")]
-    public Task Stop() => RunAction("stop", async (guider, ct) =>
+    public Task Stop()
     {
         Service.CancelGuidingStart();
-        if (InternalGuiderStates.IsGuiding(guider.State) && Service.Mediator != null)
+        return RunAction("stop", async (guider, ct) =>
         {
-            await Service.Mediator.StopGuiding(ct);
-        }
-        return await guider.StopLooping(ct);
-    });
+            if (InternalGuiderStates.IsGuiding(guider.State) && Service.Mediator != null)
+            {
+                await Service.Mediator.StopGuiding(ct);
+            }
+            return await guider.StopLooping(ct);
+        });
+    }
 
     /// <summary>
     /// POST /api/internal-guider/start-guiding?calibrate=false&amp;slew=stay|east|west - start guiding through NINA; 202, outcome as
@@ -281,15 +287,15 @@ public partial class InternalGuiderController : WebApiController
         });
     }
 
-    /// <summary>POST /api/internal-guider/stop-guiding - stop guiding through NINA's guider mediator.</summary>
+    /// <summary>POST /api/internal-guider/stop-guiding - stop guiding through NINA's guider mediator; ends a calibration slew as /stop does.</summary>
     [Route(HttpVerbs.Post, "/internal-guider/stop-guiding")]
-    public Task StopGuiding() => RunAction("stop-guiding", async (guider, ct) =>
+    public Task StopGuiding()
     {
         Service.CancelGuidingStart();
-        return Service.Mediator != null
+        return RunAction("stop-guiding", async (guider, ct) => Service.Mediator != null
             ? await Service.Mediator.StopGuiding(ct)
-            : await guider.StopGuiding(ct);
-    });
+            : await guider.StopGuiding(ct));
+    }
 
     /// <summary>POST /api/internal-guider/pause - pause guiding (exposures continue).</summary>
     [Route(HttpVerbs.Post, "/internal-guider/pause")]

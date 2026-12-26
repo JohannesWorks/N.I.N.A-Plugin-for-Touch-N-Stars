@@ -351,7 +351,7 @@ public sealed class TppaCommandTests : IAsyncLifetime
         Assert.Contains(ActivityNames.PolarAlignment, ImagingActivity.BusyReason(RigDevices.Mount));
         Assert.Contains(ActivityNames.PolarAlignment, ImagingActivity.BusyReason(RigDevices.Camera));
         Assert.Null(ImagingActivity.BusyReason(RigDevices.FlatPanel));
-        RigActivity activity = Assert.Single(new MediatorSecureObservatoryRig().RunningActivities());
+        RigActivity activity = Assert.Single(new MediatorSecureObservatoryRig().RunningActivities(), other => other.Name == ActivityNames.PolarAlignment);
         await activity.Stop();
         await time.Until(() => !activity.IsRunning());
         Assert.Null(ImagingActivity.BusyReason(RigDevices.Mount));

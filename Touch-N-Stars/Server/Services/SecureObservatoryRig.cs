@@ -127,6 +127,7 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
             new("flats", () => FlatWizardService.IsRunning, () => { FlatWizardService.Stop(); return Task.CompletedTask; }),
             Started(V3.Domains.StoppableWork.Capture),
             Started(V3.Domains.StoppableWork.CoverOpening),
+            Started(V3.Domains.StoppableWork.DomeOpening),
             Started(V3.Domains.StoppableWork.GuidingStart),
             Started(V3.Domains.StoppableWork.MountMove),
             Started(V3.Domains.StoppableWork.Centering),
@@ -164,7 +165,7 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
             });
         }
 
-        // Jobs of /api/v3: they would open the cover after the shutdown has closed it, guide on the parked mount, move it, or keep the camera
+        // Jobs of /api/v3: they would open the cover or the roof after the shutdown has closed it, guide on the parked mount, move it, or keep the camera
         static RigActivity Started(V3.Domains.StoppableWork work) => new(work.Activity, () => work.IsRunning, () => { work.Stop(); return Task.CompletedTask; });
     }
 

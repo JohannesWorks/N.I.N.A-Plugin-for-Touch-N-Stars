@@ -134,7 +134,13 @@ public sealed class AutoMeasurementSession
     /// <summary>Stops the mount and the exposure now and cancels the run; restore happens on the run's way out.</summary>
     public void Abort() => AbortWith("Aborted", "Aborted by the user.");
 
-    private void AbortWith(string code, string reason)
+    /// <summary>
+    /// The same when the stop is on its way to the mount already: only ends the run, whose way out stops the mount once more.
+    /// A driver that hangs in a stop must not keep the measurement alive.
+    /// </summary>
+    public void AbortStopped() => AbortWith("Aborted", "Aborted by the user.", isStopped: true);
+
+    private void AbortWith(string code, string reason, bool isStopped = false)
     {
         lock (sync)
         {
@@ -149,7 +155,11 @@ public sealed class AutoMeasurementSession
 
         // stop the mount first; then cancel, before the question is answered, so that nothing that
         // wakes up reads a live token
-        SafeStop();
+        if (!isStopped)
+        {
+            SafeStop();
+        }
+
         try
         {
             cts.Cancel();

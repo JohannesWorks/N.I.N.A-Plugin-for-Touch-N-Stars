@@ -124,7 +124,7 @@ internal sealed class V3Server : IDisposable
         filterWheel = new FilterWheelCommands(nina, jobs, others);
         focuser = new FocuserCommands(nina, jobs, calls, autofocus, others, autofocusHost.ReadReport);
         rotator = new RotatorCommands(nina, jobs, calls, others);
-        dome = new DomeCommands(nina, jobs, calls);
+        dome = new DomeCommands(nina, jobs, calls, () => SecureObservatoryService.Instance.IsRunning);
         switches = new SwitchCommands(nina, jobs);
         profiles = new ProfileCommands(nina, jobs, others, profile, logWarning);
         flatDevice = new FlatDeviceCommands(nina, jobs, others);
@@ -133,7 +133,7 @@ internal sealed class V3Server : IDisposable
         slewableMount = V3Platform.CreateSlewableMount(nina);
         ManualSlew = new ManualSlew(slewableMount, logWarning, mountTime);
         mount = new MountCommands(nina, jobs, calls, others, slewableMount, ManualSlew, new CameraBlock("mount", nina.Camera, IsSequenceRunning), ninaLog,
-            () => SecureObservatoryService.Instance.IsParking);
+            () => SecureObservatoryService.Instance.IsParking, logWarning);
         sequence = new SequenceCommands(nina, jobs, new DriverCalls(logWarning, who: "NINA"), others, ninaLog, () => mount.IsAtWork);
         tppa = new TppaCommands(nina, tppaPlugin, tppaSource, jobs, others, new CameraBlock("tppa", nina.Camera, IsSequenceRunning), IsSequenceRunning,
             () => ManualSlew.State.Phase != SlewPhase.Idle, logWarning);

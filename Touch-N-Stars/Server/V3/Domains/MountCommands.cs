@@ -11,6 +11,7 @@ using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using TouchNStars.Server.Services;
 using TouchNStars.Server.V3.Core;
+using TouchNStars.Server.V3.Platform;
 
 namespace TouchNStars.Server.V3.Domains;
 
@@ -84,7 +85,7 @@ internal sealed class MountCommands
 
     /// <param name="shutdownParks">Whether the shutdown at the end of the night is parking: from then on the mount is its own.</param>
     public MountCommands(Mediators nina, Jobs jobs, DriverCalls calls, OtherUsers others, ISlewableMount mount, ManualSlew slew,
-        CameraBlock camera, INinaLog log, Func<bool> shutdownParks)
+        CameraBlock camera, INinaLog log, Func<bool> shutdownParks, Action<string> logWarning)
     {
         this.shutdownParks = shutdownParks;
         this.nina = nina;
@@ -102,6 +103,7 @@ internal sealed class MountCommands
             // Those of before a restart of this server
             StoppableWork.MountMove.Stop();
             StoppableWork.Centering.Stop();
+            V3Platform.StopMovingMount(logWarning);
         };
     }
 
@@ -415,14 +417,15 @@ internal sealed class MountCommands
     {
         // Not those that begin after it
         Task ended = jobs.Returned(Movements);
+        bool othersMove = V3Platform.MovesMount;
         if ((slew.Stop(client, null) ?? await slew.Stopped.ConfigureAwait(false)) is { } error)
         {
             return CommandResult.Failed(error.Code == $"{Topic}.notConnected" ? 409 : 500, error.Code, error.Message);
         }
-        for (long began = Environment.TickCount64; !ended.IsCompleted || IsOnlyOldOneAtWork; await Task.Delay(LookInterval).ConfigureAwait(false))
+        for (long began = Environment.TickCount64; !ended.IsCompleted || IsOnlyOldOneAtWork || (othersMove &= V3Platform.MovesMount); await Task.Delay(LookInterval).ConfigureAwait(false))
         {
             if (Environment.TickCount64 - began <= StopLimit.TotalMilliseconds) continue;
-            if (IsOnlyOldOneAtWork || lastCalls is { IsUnderWay: true })
+            if (IsOnlyOldOneAtWork || othersMove || lastCalls is { IsUnderWay: true })
             {
                 return CommandResult.Failed(500, $"{Topic}.stopNotConfirmed", "The mount stands, but the driver has not returned from the movement and may begin it again");
             }

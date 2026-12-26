@@ -14,6 +14,9 @@ internal sealed class StoppableWork(string activity)
     /// <summary>With the main camera. NINA itself does not know of it, so the old addresses have to look here.</summary>
     public static readonly StoppableWork Capture = new(ActivityNames.Capture);
     public static readonly StoppableWork CoverOpening = new(ActivityNames.CoverOpening);
+
+    /// <summary>From the moment it is accepted, also while it still waits for a home.</summary>
+    public static readonly StoppableWork DomeOpening = new(ActivityNames.DomeOpening);
     public static readonly StoppableWork GuidingStart = new(ActivityNames.GuidingStart);
 
     /// <summary>A slew, a park or a way home; <see cref="Centering"/> also takes pictures.</summary>

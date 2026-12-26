@@ -841,6 +841,18 @@ public sealed class ManualFlipSession
         }
     }
 
+    /// <summary>A confirmed move is under way.</summary>
+    public bool IsMoving
+    {
+        get
+        {
+            lock (sync)
+            {
+                return phase == SessionPhase.Moving;
+            }
+        }
+    }
+
     /// <summary>Stops a running move now; the mode stays active.</summary>
     public void StopMove()
     {
@@ -848,6 +860,25 @@ public sealed class ManualFlipSession
         lock (sync)
         {
             moveCts?.Cancel();
+        }
+    }
+
+    /// <summary>The same when the stop is on its way to the mount already: only ends the move, whose way out stops the mount once more.</summary>
+    public void CancelMove()
+    {
+        CancellationTokenSource move;
+        lock (sync)
+        {
+            move = moveCts;
+        }
+
+        try
+        {
+            move?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // just ended
         }
     }
 

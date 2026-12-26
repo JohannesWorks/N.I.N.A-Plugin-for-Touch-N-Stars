@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Equipment.MyFocuser;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Profile.Interfaces;
+using TouchNStars.ConeError.Session;
 using TouchNStars.Server.Services;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
@@ -63,6 +65,26 @@ internal static class V3Platform
 
     /// <summary>Ends a start of guiding, with the slew before it, that did not come over this contract.</summary>
     public static void CancelGuidingStart() => InternalGuiderService.Instance.CancelGuidingStart();
+
+    /// <summary>Movements of the plugin that are no jobs of this contract: the slew to a calibration position and the cone error measurement.</summary>
+    public static bool MovesMount => InternalGuiderService.Instance.CalibrationSlewInProgress || ConeErrorService.Instance.MovesMount;
+
+    /// <summary>Gives them up. Returns at once, whatever the drivers do.</summary>
+    public static void StopMovingMount(Action<string> logWarning)
+    {
+        InternalGuiderService.Instance.CancelCalibrationSlew();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                ConeErrorService.Instance.StopMoving();
+            }
+            catch (Exception ex)
+            {
+                logWarning($"v3: stopping the cone error measurement failed: {ex}");
+            }
+        });
+    }
 
     // MetaGuide needs user32.dll, SkyGuard a program that only exists for Windows, the Spike-a-Flat a Windows library
     private static readonly string[] WindowsOnly = ["MetaGuideGuider", "SkyGuardGuider", "AllProSpikeAFlat"];

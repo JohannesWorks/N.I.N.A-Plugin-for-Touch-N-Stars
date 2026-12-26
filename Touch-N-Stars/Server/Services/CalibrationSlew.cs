@@ -184,7 +184,10 @@ public static class CalibrationSlew
         {
             foreach (Coordinates coordinates in new[] { approach, target })
             {
-                if (!await telescope.SlewToCoordinatesAsync(coordinates, ct).ConfigureAwait(false))
+                bool arrived = await telescope.SlewToCoordinatesAsync(coordinates, ct).ConfigureAwait(false);
+                // Also true for a slew that was stopped
+                ct.ThrowIfCancellationRequested();
+                if (!arrived)
                 {
                     throw new InvalidOperationException($"The mount did not reach the calibration position, so {notStarted}. See the N.I.N.A. log for the reason.");
                 }

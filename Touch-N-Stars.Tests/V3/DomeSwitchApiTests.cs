@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using NINA.Equipment.Equipment.MyDome;
 using NINA.Equipment.Equipment.MySwitch;
 using NINA.Equipment.Interfaces;
+using TouchNStars.Server.Services;
 using Xunit;
 
 namespace TouchNStars.Tests.V3;
@@ -864,6 +865,152 @@ public sealed class DomeSwitchApiTests : IAsyncLifetime
         RigApi.AssertError(await Set(5, 1.5), 409, "switch.outOfRange", "\"Five\" takes 0 to 1");
         RigApi.AssertError(await Set(5, -0.5), 409, "switch.outOfRange");
         Assert.Single(asked);
+    }
+
+    private static readonly SecureObservatoryOptions OnlyTheRoof = new() { Park = false, CloseCover = false, WarmCamera = false, Disconnect = false };
+
+    private static SecureStepStatus Step(SecureObservatoryService shutdown, string id) => shutdown.GetStatus().Steps.Single(step => step.Id == id);
+
+    [Fact]
+    public async Task The_shutdown_ends_an_opening_that_waits_for_a_home()
+    {
+        using var mediators = new MediatorsScope(Rig.Mediators);
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        // Does not listen to being canceled
+        var home = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<System.Reflection.MethodInfo, object?[]?, object?> before = Rig.Dome.Command!;
+        Rig.Dome.Command = (method, args) =>
+        {
+            object? answer = before(method, args);
+            return method.Name == "FindHome" ? home.Task : answer;
+        };
+        await api.StartJob("dome/home");
+        await RigApi.Until(() => Calls.Contains("FindHome"));
+        string opening = await api.StartJob("dome/open");
+
+        var shutdown = new SecureObservatoryService(new MediatorSecureObservatoryRig());
+        shutdown.Start(OnlyTheRoof);
+        await shutdown.Run;
+
+        Assert.Equal("Stopped: dome opening.", Step(shutdown, SecureObservatoryService.StopActivities).Message);
+        Assert.Equal(SecureStepState.Done, Step(shutdown, SecureObservatoryService.CloseDome).State);
+        Assert.Equal("canceled", (string?)(await api.Ended(opening))["state"]);
+        home.SetResult(true);
+        await Task.Delay(1000);
+        Assert.DoesNotContain("OpenShutter", Calls);
+        Assert.Equal(ShutterState.ShutterClosed, Rig.Dome.Info.ShutterStatus);
+    }
+
+    [Fact]
+    public async Task The_shutdown_ends_an_opening_that_moves_the_shutter_and_closes_the_roof()
+    {
+        using var mediators = new MediatorsScope(Rig.Mediators);
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        KeepRunning("OpenShutter");
+        string opening = await api.StartJob("dome/open");
+        await RigApi.Until(() => Calls.Contains("OpenShutter"));
+        // Half open
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterError;
+        Rig.Mount.Info.Connected = true;
+        Rig.Mount.Info.AtPark = true;
+
+        var shutdown = new SecureObservatoryService(new MediatorSecureObservatoryRig());
+        shutdown.Start(OnlyTheRoof);
+        await shutdown.Run;
+
+        Assert.Equal("canceled", (string?)(await api.Ended(opening))["state"]);
+        Assert.Equal("Shutter closed.", Step(shutdown, SecureObservatoryService.CloseDome).Message);
+        Assert.Equal(["OpenShutter", "CloseShutter"], Calls);
+    }
+
+    /// <summary>NINA asks the dome only now and then: it may still believe that the roof is closed.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // another opening has taken the place of the first one, and was canceled before it was sent
+    public async Task The_shutdown_waits_until_NINA_knows_that_the_roof_is_not_closed(bool again)
+    {
+        using var mediators = new MediatorsScope(Rig.Mediators);
+        Rig.Mount.Info.Connected = true;
+        Rig.Mount.Info.AtPark = true;
+        Rig.DomeDriver.Shutter = Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        KeepRunning("OpenShutter");
+        string opening = await api.StartJob("dome/open");
+        await RigApi.Until(() => Calls.Contains("OpenShutter"));
+        Rig.DomeDriver.Shutter = ShutterState.ShutterError;
+        if (again)
+        {
+            await api.Send("DELETE", $"jobs/{opening}");
+            await api.Ended(opening);
+            string second = await api.StartJob("dome/open");
+            await api.Send("DELETE", $"jobs/{second}");
+            await api.Ended(second);
+        }
+
+        var shutdown = new SecureObservatoryService(new MediatorSecureObservatoryRig());
+        shutdown.Start(OnlyTheRoof);
+        await Task.Delay(1500);
+        Assert.Equal(SecureStepState.Running, Step(shutdown, SecureObservatoryService.StopActivities).State);
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterError;
+        await RigApi.Until(() => Calls.Contains("CloseShutter"));
+        Rig.DomeDriver.Shutter = ShutterState.ShutterClosed;
+        await shutdown.Run;
+        Assert.Equal("Shutter closed.", Step(shutdown, SecureObservatoryService.CloseDome).Message);
+    }
+
+    [Fact]
+    public async Task An_opening_that_has_waited_is_not_sent_once_the_shutdown_has_begun()
+    {
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        TaskCompletionSource<bool> home = KeepRunning("FindHome");
+        await api.StartJob("dome/home");
+        await RigApi.Until(() => Calls.Contains("FindHome"));
+        string opening = await api.StartJob("dome/open");
+        // Still busy with another step
+        var guiding = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SecureObservatoryService shutdown = SecureObservatoryService.Instance;
+        using var mediators = new MediatorsScope(MediatorsScope.Create(InterfaceFake.Create<NINA.Equipment.Interfaces.Mediator.IGuiderMediator>((method, _) => method.Name switch
+        {
+            "GetInfo" => new NINA.Equipment.Equipment.MyGuider.GuiderInfo { Connected = true },
+            "StopGuiding" => guiding.Task,
+            _ => null
+        })));
+        shutdown.Start(new() { Park = false, CloseDome = false, CloseCover = false, WarmCamera = false, Disconnect = false });
+        try
+        {
+            home.SetResult(true);
+            string? state = (string?)(await api.Ended(opening))["state"];
+            Assert.Contains(state, new[] { "failed", "canceled" });
+        }
+        finally
+        {
+            guiding.SetResult(true);
+            await shutdown.Run;
+        }
+        Assert.DoesNotContain("OpenShutter", Calls);
+    }
+
+    [Fact]
+    public async Task While_the_shutdown_runs_nothing_opens_the_roof()
+    {
+        using var mediators = new MediatorsScope(Rig.Mediators);
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterOpen;
+        Rig.Mount.Info.Connected = true;
+        Rig.Mount.Info.AtPark = true;
+        TaskCompletionSource<bool> closing = KeepRunning("CloseShutter");
+        SecureObservatoryService shutdown = SecureObservatoryService.Instance;
+        shutdown.Start(OnlyTheRoof);
+        try
+        {
+            await RigApi.Until(() => Calls.Contains("CloseShutter"));
+            RigApi.AssertError(await api.Post("dome/open"), 409, "dome.busy");
+        }
+        finally
+        {
+            closing.TrySetResult(true);
+            await shutdown.Run;
+        }
+        Assert.DoesNotContain("OpenShutter", Calls);
+        RigApi.AssertSucceeded(await api.RunJob("dome/open"));
     }
 
     [Fact]

@@ -64,6 +64,13 @@ internal static class V3Platform
     {
     }
 
+    /// <summary>Movements of the plugin that are no jobs of this contract; only PINS has some.</summary>
+    public static bool MovesMount => false;
+
+    public static void StopMovingMount(Action<string> logWarning)
+    {
+    }
+
     /// <summary>Whether a device NINA lists can work on this computer.</summary>
     public static bool CanUse(IDevice device) => true;
 

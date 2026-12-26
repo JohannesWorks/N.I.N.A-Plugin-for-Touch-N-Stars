@@ -108,6 +108,7 @@ public class CalibrationSlewApiTests
                 if (method.Name is nameof(IGuiderMediator.StopGuiding) or nameof(IGuiderMediator.StartGuiding))
                 {
                     Log(method.Name + (method.Name == nameof(IGuiderMediator.StartGuiding) ? $"({args![0]})" : ""));
+                    if (method.Name == nameof(IGuiderMediator.StartGuiding) && StartGuiding != null) return StartGuiding();
                 }
                 return null;
             });
@@ -133,6 +134,7 @@ public class CalibrationSlewApiTests
         public IGuiderMediator Mediator { get; }
         public ITelescopeMediator Telescope { get; }
         public Func<CancellationToken, Task<bool>>? Slew { get; set; }
+        public Func<Task<bool>>? StartGuiding { get; set; }
         private readonly List<string> calls = new();
 
         public List<string> Calls { get { lock (calls) return calls.ToList(); } }
@@ -225,6 +227,116 @@ public class CalibrationSlewApiTests
         Assert.Contains("StopSlew", rig.Calls);
         Assert.DoesNotContain(rig.Calls, c => c.StartsWith("StartGuiding"));
         Assert.False(host.Service.CalibrationSlewInProgress);
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("stop-guiding")]
+    public async Task Stop_EndsTheSlewAlsoWhenTheGuiderIsGone(string path)
+    {
+        var guider = new FakeInternalGuider { State = "Stopped" };
+        var rig = new Rig(guider, Mount()) { Slew = async ct => { await Task.Delay(Timeout.Infinite, ct); return true; } };
+        using var host = new InternalGuiderApiHost(rig.Mediator, telescope: rig.Telescope);
+        var waitFor = EventWaiter.Collect(host.Service);
+        Assert.Equal(202, (await host.Post("start-guiding?calibrate=true&slew=stay")).Status);
+        await Until(() => rig.Calls.Any(c => c.StartsWith("Slew")));
+
+        guider.Connected = false;
+        (int status, JObject json) = await host.Post(path);
+
+        Assert.Equal(409, status);
+        Assert.Equal("NotAvailable", (string?)json["code"]);
+        Assert.Contains("cancelled", (string?)EventWaiter.PayloadJson(await waitFor(e => e.Type == "action"))["error"]);
+        Assert.Contains("StopSlew", rig.Calls);
+        Assert.Single(rig.Calls, c => c.StartsWith("Slew"));
+        Assert.False(host.Service.GuidingStartInProgress);
+    }
+
+    [Fact]
+    public async Task Stop_WhenNinaSaysYesToAStoppedSlew_StartsNeitherTheNextOneNorACalibration()
+    {
+        var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig(new FakeInternalGuider { State = "Stopped" }, Mount());
+        rig.Slew = ct => { ct.Register(() => stopped.TrySetResult(true)); return stopped.Task; };
+        using var host = new InternalGuiderApiHost(rig.Mediator, telescope: rig.Telescope);
+        var waitFor = EventWaiter.Collect(host.Service);
+        await host.Post("start-guiding?calibrate=true&slew=stay");
+        await Until(() => rig.Calls.Any(c => c.StartsWith("Slew")));
+
+        host.Service.CancelGuidingStart();
+
+        await waitFor(e => e.Type == "action");
+        Assert.Single(rig.Calls, c => c.StartsWith("Slew"));
+        Assert.DoesNotContain(rig.Calls, c => c.StartsWith("StartGuiding"));
+    }
+
+    [Fact]
+    public async Task ACancelledSlew_CountsUntilItHasEnded()
+    {
+        var driver = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig(new FakeInternalGuider { State = "Stopped" }, Mount()) { Slew = _ => driver.Task };
+        using var host = new InternalGuiderApiHost(rig.Mediator, telescope: rig.Telescope);
+        var waitFor = EventWaiter.Collect(host.Service);
+        await host.Post("start-guiding?calibrate=true&slew=stay");
+        await Until(() => rig.Calls.Any(c => c.StartsWith("Slew")));
+
+        host.Service.CancelGuidingStart();
+        Assert.True(host.Service.GuidingStartInProgress);
+
+        driver.SetResult(true);
+        await waitFor(e => e.Type == "action");
+        Assert.False(host.Service.GuidingStartInProgress);
+    }
+
+    [Fact]
+    public async Task ASecondCalibration_KeepsItsSlewReservedWhenTheFirstOneEnds()
+    {
+        var calibrating = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig(new FakeInternalGuider(), Mount()) { StartGuiding = () => calibrating.Task };
+        using var host = new InternalGuiderApiHost(rig.Mediator, telescope: rig.Telescope);
+        var waitFor = EventWaiter.Collect(host.Service);
+        Assert.Equal(202, (await host.Post("start-guiding?calibrate=true&slew=stay")).Status);
+        await Until(() => rig.Calls.Any(c => c.StartsWith("StartGuiding")));
+        rig.Slew = async ct => { await Task.Delay(Timeout.Infinite, ct); return true; };
+        Assert.Equal(202, (await host.Post("start-guiding?calibrate=true&slew=stay")).Status);
+
+        calibrating.SetResult(false);
+        await waitFor(e => e.Type == "action");
+
+        Assert.True(host.Service.CalibrationSlewInProgress);
+        Assert.Equal(409, (await host.Post("start-guiding")).Status);
+        host.Service.CancelGuidingStart();
+        await Until(() => !host.Service.CalibrationSlewInProgress);
+    }
+
+    [Fact]
+    public async Task TheStopOfTheMount_EndsTheCoachsSlewButNoStartWithoutOne()
+    {
+        var fake = new FakeInternalGuider { State = "Stopped" };
+        var calibrating = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig(fake, Mount()) { StartGuiding = () => calibrating.Task };
+        using var host = new InternalGuiderApiHost(rig.Mediator, telescope: rig.Telescope);
+        var waitFor = EventWaiter.Collect(host.Service);
+        Assert.Equal(202, (await host.Post("start-guiding")).Status);
+        host.Service.CancelCalibrationSlew();
+        Assert.True(host.Service.GuidingStartInProgress);
+        calibrating.SetResult(true);
+        await waitFor(e => e.Type == "action");
+
+        rig.Slew = async ct => { await Task.Delay(Timeout.Infinite, ct); return true; };
+        Task<(int Status, JObject Json)> coach = host.Post("coach/start?slew=stay", "{}");
+        await Until(() => rig.Calls.Any(c => c.StartsWith("Slew")));
+        host.Service.CancelCalibrationSlew();
+        await coach;
+        await Until(() => !host.Service.CalibrationSlewInProgress);
+        Assert.Single(rig.Calls, c => c.StartsWith("Slew"));
+        Assert.Empty(fake.CallsOf(nameof(IGuidingCoach.StartCoach)));
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (int i = 0; i < 500 && !condition(); i++) await Task.Delay(20);
+        Assert.True(condition());
     }
 
     [Theory]
