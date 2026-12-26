@@ -2,10 +2,8 @@ using System;
 using System.Threading.Tasks;
 using EmbedIO;
 using EmbedIO.WebSockets;
-using NINA.Core.Utility;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.NinaApi;
-using TouchNStars.Server.V3.Platform;
 
 namespace TouchNStars.Server.V3;
 
@@ -13,10 +11,8 @@ namespace TouchNStars.Server.V3;
 /// What lets the app get along with the plugin's port alone: the way to the ninaAPI for everything v3 does not have yet,
 /// and manual slewing. Lives as long as the plugin's web server.
 /// </summary>
-internal sealed class SingleAddress(ISlewableMount mount, Func<Task<int?>> askNinaApiPort) : IDisposable
+internal sealed class SingleAddress(ManualSlew slew, Func<Task<int?>> askNinaApiPort)
 {
-    private readonly ManualSlew slew = new(mount, message => Logger.Warning(message));
-
     /// <summary>Has to come before the module for "/api", which answers 404 for every address it does not know.</summary>
     public WebServer AddModules(WebServer server)
     {
@@ -30,13 +26,6 @@ internal sealed class SingleAddress(ISlewableMount mount, Func<Task<int?>> askNi
         return server
             .WithModule(new EventSocketGuard("/ws/mount"))
             .WithModule(WithErrors(new MountSocket("/ws/mount", slew)));
-    }
-
-    /// <summary>Stops the mount, if a client is moving it.</summary>
-    public void Dispose()
-    {
-        slew.Dispose();
-        (mount as IDisposable)?.Dispose();
     }
 
     private static WebSocketModule WithErrors(WebSocketModule module) => module

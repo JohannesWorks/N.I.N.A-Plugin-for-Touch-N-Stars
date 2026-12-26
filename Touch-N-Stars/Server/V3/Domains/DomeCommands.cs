@@ -27,7 +27,7 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
     /// <summary>Parking may close the shutter, and NINA ends an opening when it begins to park or to look for the home position.</summary>
     private const string OpenOrPark = "dome.openOrPark";
     private const string OpenJob = Topic + ".open";
-    private const string CloseJob = Topic + ".close";
+    public const string CloseJob = Topic + ".close";
     private const string SlewJob = Topic + ".slew";
     private const string ParkJob = Topic + ".park";
     private const string HomeJob = Topic + ".home";

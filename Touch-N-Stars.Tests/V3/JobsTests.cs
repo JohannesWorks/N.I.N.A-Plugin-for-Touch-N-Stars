@@ -266,6 +266,24 @@ public sealed class JobsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_job_that_cannot_say_whether_its_work_has_ended_is_not_shown_as_canceled()
+    {
+        var unsure = new ErrorInfo("mount.stopNotConfirmed", "");
+        ErrorInfo? now = unsure;
+        foreach (string state in new[] { JobInfo.Failed, JobInfo.Canceled })
+        {
+            var work = new Work { Deaf = true };
+            string id = Start(Plan("mount.slew", work, state) with { NotEnded = () => now! });
+            await work.Began.Task;
+            jobs.Cancel(id);
+            await AdvanceUntil(Jobs.CancelGrace, () => Info(id).State != JobInfo.Running);
+            Assert.Equal((state, now), (Info(id).State, Info(id).Error));
+            work.End.SetResult(null);
+            now = null;
+        }
+    }
+
+    [Fact]
     public async Task Work_that_blocks_its_thread_holds_up_neither_the_answer_nor_the_cancellation()
     {
         using var end = new ManualResetEventSlim();

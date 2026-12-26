@@ -83,6 +83,9 @@ internal sealed record JobPlan(string Type, IReadOnlyCollection<string> Uses, Fu
     /// <summary>How long the work may take to end after it was canceled before the job ends without it.</summary>
     public TimeSpan CancelGrace { get; init; } = Jobs.CancelGrace;
 
+    /// <summary>What the clients are told if it was canceled, or its time was up, and has not ended by then; null, or without this, the usual.</summary>
+    public Func<ErrorInfo> NotEnded { get; init; }
+
     public string Area => Type[..Type.IndexOf('.')];
 }
 
@@ -288,6 +291,12 @@ internal sealed class Jobs(LiveState state, Action<string> logWarning, TimeProvi
         lock (gate) return atWork.FirstOrDefault(job => job.Plan.Uses.Contains(used) && job.Plan.Type != except)?.Plan.Type;
     }
 
+    /// <summary>Ends when the work of those that are at work now has returned.</summary>
+    public Task Returned(params string[] types)
+    {
+        lock (gate) return Task.WhenAll(atWork.Where(job => types.Contains(job.Plan.Type)).Select(job => job.Returned.Task).ToArray());
+    }
+
     public bool IsAtWork(string type)
     {
         lock (gate) return atWork.Any(job => job.Plan.Type == type);
@@ -372,7 +381,8 @@ internal sealed class Jobs(LiveState state, Action<string> logWarning, TimeProvi
         bool returned = await Task.WhenAny(work, GraceIsOver(job)).ConfigureAwait(false) == work;
         if (!returned)
         {
-            End(job, null, null, released: false);
+            ErrorInfo notEnded = job.Stop is Stop.Canceled or Stop.TimedOut ? job.Plan.NotEnded?.Invoke() : null;
+            End(job, null, notEnded == null ? null : new JobFailedException(notEnded.Code, notEnded.Message) { NotStopped = true }, released: false);
             logWarning($"v3: {job.Plan.Type} was ended, but the driver has not returned");
         }
         object result = null;

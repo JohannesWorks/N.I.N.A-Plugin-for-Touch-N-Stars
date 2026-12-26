@@ -115,6 +115,15 @@ public sealed class SecureObservatoryService
     /// <summary>The run that is in progress or ended last.</summary>
     internal Task Run { get; private set; } = Task.CompletedTask;
 
+    /// <summary>The run has come to the step that parks the mount and has not finished it.</summary>
+    internal bool IsParking
+    {
+        get
+        {
+            lock (gate) return state == SecureRunState.Running && steps.Any(step => step.Id == ParkMount && step.State == SecureStepState.Running);
+        }
+    }
+
     public SecureObservatoryStatus GetStatus()
     {
         lock (gate)

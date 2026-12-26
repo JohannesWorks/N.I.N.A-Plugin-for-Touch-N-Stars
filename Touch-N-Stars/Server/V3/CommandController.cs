@@ -1,4 +1,6 @@
 using System;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using EmbedIO;
@@ -38,11 +40,15 @@ public abstract class CommandController : WebApiController
         this.requests = requests;
     }
 
-    private protected async Task Run<TRequest>(Func<TRequest, Task<CommandResult>> execute) where TRequest : CommandRequest
+    /// <param name="maximumBody">In bytes, for a command that brings a whole file along.</param>
+    private protected async Task Run<TRequest>(Func<TRequest, Task<CommandResult>> execute, int maximumBody = V3Http.MaximumBody) where TRequest : CommandRequest
     {
-        TRequest request = await V3Http.ReadBody<TRequest>(HttpContext);
+        TRequest request = await V3Http.ReadBody<TRequest>(HttpContext, maximumBody);
         request.Check();
-        string command = $"{HttpContext.Request.HttpMethod} {HttpContext.RequestedPath} {ContractJson.Serialize(request)}";
+        string body = ContractJson.Serialize(request);
+        // The log keeps it for a long time
+        if (body.Length > V3Http.MaximumBody) body = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
+        string command = $"{HttpContext.Request.HttpMethod} {HttpContext.RequestedPath} {body}";
         await V3Http.SendResult(HttpContext, await requests.RunOnce(request.RequestId, command, () => execute(request)));
     }
 

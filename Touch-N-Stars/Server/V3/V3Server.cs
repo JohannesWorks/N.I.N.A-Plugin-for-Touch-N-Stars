@@ -43,6 +43,9 @@ internal sealed class V3Server : IDisposable
     private readonly FlatsCommands flats;
     private readonly GuiderCommands guider;
     private readonly ImageCommands images;
+    private readonly ISlewableMount slewableMount;
+    private readonly MountCommands mount;
+    private readonly SequenceCommands sequence;
 
     /// <summary>The camera and, where there is one, the guide camera, by topic.</summary>
     private readonly Dictionary<string, CameraSlot> cameras;
@@ -54,7 +57,7 @@ internal sealed class V3Server : IDisposable
     /// <param name="autofocusReports">The folder.</param>
     /// <param name="busyReason">Why something outside of the jobs uses a device, null if nothing does.</param>
     public V3Server(Mediators nina, IDialogHost dialogHost = null, string autofocusReports = null,
-        Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null, IFlatRuns flatRuns = null)
+        Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null, IFlatRuns flatRuns = null, TimeProvider mountTime = null, TimeProvider jobsTime = null)
     {
         ninaLog ??= new NinaLog();
         // No errors: on PINS every ERROR in the log can sound the alarm
@@ -62,7 +65,7 @@ internal sealed class V3Server : IDisposable
         state = new LiveState(V3Platform.Capabilities, logWarning: logWarning);
         dialogs = new Dialogs(dialogHost ?? V3Platform.CreateDialogHost(logWarning), state.Session);
         requests = new RequestLog(logWarning);
-        jobs = new Jobs(state, logWarning);
+        jobs = new Jobs(state, logWarning, jobsTime);
         List<ITopicSource> work = CreateWorkSources(nina, new AutofocusHost(nina, autofocusReports ?? CoreUtility.AfPath), state, logWarning);
         var profile = new ProfileSource(nina.Profile, state, logWarning);
         PollingSource flatsTopic = work.OfType<PollingSource>().Single(source => source.Topic == "flats");
@@ -110,6 +113,11 @@ internal sealed class V3Server : IDisposable
         flatDevice = new FlatDeviceCommands(nina, jobs, others);
         flats = new FlatsCommands(nina, jobs, others, flatRuns ?? new FlatRuns(), flatsTopic.RefreshAsync);
         guider = new GuiderCommands(nina, jobs, calls, others, ninaLog, recorder, state.Session);
+        slewableMount = V3Platform.CreateSlewableMount(nina);
+        ManualSlew = new ManualSlew(slewableMount, logWarning, mountTime);
+        mount = new MountCommands(nina, jobs, calls, others, slewableMount, ManualSlew, new CameraBlock("mount", nina.Camera, IsSequenceRunning), ninaLog,
+            () => SecureObservatoryService.Instance.IsParking);
+        sequence = new SequenceCommands(nina, jobs, new DriverCalls(logWarning, who: "NINA"), others, ninaLog, () => mount.IsAtWork);
         drivers = new Dictionary<string, Func<IDevice>>
         {
             ["filterwheel"] = () => Connected(nina.FilterWheel),
@@ -128,6 +136,9 @@ internal sealed class V3Server : IDisposable
                 new CaptureCommands(topic, device, camera, block, nina, jobs, calls, others, imagesSource, solver));
         }
     }
+
+    /// <summary>For <c>/ws/mount</c>: whoever moves the mount and whoever stops it have to know of each other.</summary>
+    public ManualSlew ManualSlew { get; }
 
     /// <summary>A capture and the opening of the cover are jobs of this contract, and those keep out of each other's way by themselves.</summary>
     internal static string BusyReason(RigDevices devices) => 
@@ -219,6 +230,8 @@ internal sealed class V3Server : IDisposable
             .Add(() => new FlatsController(flats, requests))
             .Add(() => new GuiderController(guider, requests))
             .Add(() => new ImagesController(images, requests))
+            .Add(() => new MountCommandController(mount, requests))
+            .Add(() => new SequenceCommandController(sequence, requests))
             .Add(() => new CameraController(cameras, requests))
             .Add(() => new EquipmentController(connections, extras, drivers, requests)))
         .WithModule(new EventSocketGuard("/ws/events"))
@@ -245,6 +258,9 @@ internal sealed class V3Server : IDisposable
 
     public void Dispose()
     {
+        // First of all, the mount must not go on moving because of a client that steers it
+        ManualSlew.Dispose();
+        (slewableMount as IDisposable)?.Dispose();
         sources.ForEach(source => source.Dispose());
         state.Dispose();
     }

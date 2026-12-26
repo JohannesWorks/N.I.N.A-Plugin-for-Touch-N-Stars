@@ -122,6 +122,8 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
             Started(V3.Domains.StoppableWork.Capture),
             Started(V3.Domains.StoppableWork.CoverOpening),
             Started(V3.Domains.StoppableWork.GuidingStart),
+            Started(V3.Domains.StoppableWork.MountMove),
+            Started(V3.Domains.StoppableWork.Centering),
         };
 #if PINS
         activities.Add(new("cone error measurement", () => ConeErrorService.Instance.IsActive,
@@ -141,7 +143,7 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
 #endif
         return activities.Where(activity => activity.IsRunning()).ToList();
 
-        // Jobs of /api/v3: they would open the cover after the shutdown has closed it, guide on the parked mount, or keep the camera
+        // Jobs of /api/v3: they would open the cover after the shutdown has closed it, guide on the parked mount, move it, or keep the camera
         static RigActivity Started(V3.Domains.StoppableWork work) => new(work.Activity, () => work.IsRunning, () => { work.Stop(); return Task.CompletedTask; });
     }
 

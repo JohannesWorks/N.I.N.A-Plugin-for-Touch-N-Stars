@@ -180,7 +180,8 @@ internal sealed class FakeRig
     // The dome and the flat device deliver texts in NINA's language
     static FakeRig() => Loc.Instance.ReloadLocale("en-US");
 
-    public FakeRig()
+    /// <param name="more">Services only some tests need, such as the sequencer.</param>
+    public FakeRig(params object[] more)
     {
         Camera = new FakeCamera { Info = FakeCamera.Connected() };
         Guider = new(ConnectedGuider, (method, args) =>
@@ -250,7 +251,7 @@ internal sealed class FakeRig
         Devices["guidecamera"] = GuideCamera;
         services = [.. services, GuideCamera.Mediator];
 #endif
-        Mediators = MediatorsScope.Create(services);
+        Mediators = MediatorsScope.Create([.. services, .. more]);
     }
 
     /// <summary>The topics of this platform.</summary>

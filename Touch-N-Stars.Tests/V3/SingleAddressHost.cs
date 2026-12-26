@@ -13,7 +13,7 @@ internal sealed class SingleAddressHost : IDisposable
 {
     private readonly CancellationTokenSource lifetime = new();
     private readonly WebServer server;
-    private readonly SingleAddress singleAddress;
+    private readonly ManualSlew slew;
 
     public SingleAddressHost(ISlewableMount mount, Func<Task<int?>> askNinaApiPort)
     {
@@ -22,10 +22,10 @@ internal sealed class SingleAddressHost : IDisposable
         ThreadPool.SetMinThreads(Math.Max(workers, 32), ports);
         Port = TestPort.Free();
         Http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{Port}/") };
-        singleAddress = new SingleAddress(mount, askNinaApiPort);
+        slew = new ManualSlew(mount, _ => { });
         server = new WebServer(o => o.WithUrlPrefix($"http://127.0.0.1:{Port}/").WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule());
-        server = singleAddress.AddModules(server)
+        server = new SingleAddress(slew, askNinaApiPort).AddModules(server)
             .WithAction("/api", HttpVerbs.Any, context => context.SendStringAsync("old", "text/plain", Encoding.UTF8));
         Run(server, lifetime.Token);
     }
@@ -47,11 +47,11 @@ internal sealed class SingleAddressHost : IDisposable
     }
 
     /// <summary>As the plugin does when it stops: the mount first.</summary>
-    public void StopSlewing() => singleAddress.Dispose();
+    public void StopSlewing() => slew.Dispose();
 
     public void Dispose()
     {
-        singleAddress.Dispose();
+        slew.Dispose();
         lifetime.Cancel();
         server.Dispose();
         Http.Dispose();

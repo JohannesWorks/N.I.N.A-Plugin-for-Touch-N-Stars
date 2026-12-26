@@ -65,16 +65,18 @@ internal static class V3Http
     }
 
     /// <summary>The JSON body of a command.</summary>
-    public static async Task<T> ReadBody<T>(IHttpContext context) where T : class
+    public static async Task<T> ReadBody<T>(IHttpContext context, int maximum = MaximumBody) where T : class
     {
         await using Stream body = context.OpenRequestStream();
-        var buffer = new byte[MaximumBody + 1];
+        // Also for a client that does not say how much it sends
+        long expected = context.Request.ContentLength64 is > 0 and var known ? Math.Min(known, maximum) : maximum;
+        var buffer = new byte[expected + 1];
         int length = await body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false);
-        if (length > MaximumBody)
+        if (length > expected)
         {
             // Unread data would make the system cut the connection before the answer arrives
             await body.CopyToAsync(Stream.Null);
-            throw HttpException.BadRequest($"The body is larger than {MaximumBody} bytes");
+            throw HttpException.BadRequest($"The body is larger than {maximum} bytes");
         }
         try
         {

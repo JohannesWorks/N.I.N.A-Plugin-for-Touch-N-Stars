@@ -483,51 +483,9 @@ namespace TouchNStars.Server.Controllers
                     };
                 }
 
-                // The same steps as NINA's own LoadSequenceFromFile, on the UI thread
-                var converter = new SequenceJsonConverter(factory);
                 string jsonContent = File.ReadAllText(filePath);
                 bool deserialized = false;
-                RunEdit(() =>
-                {
-                    ISequenceRootContainer root = null;
-                    string title = null;
-                    var oldSymbols = new UserSymbolBackup();
-                    try
-                    {
-                        // The global user symbols belong to the old sequence and must go before the
-                        // new one registers its own
-                        UserSymbol.ClearUserSymbols();
-                        var container = converter.Deserialize(jsonContent, filePath);
-                        if (container == null)
-                            return;
-
-                        deserialized = true;
-
-                        // A saved target or template goes into a new sequence's target area, as in NINA
-                        if (container is ISequenceRootContainer loadedRoot)
-                        {
-                            root = loadedRoot;
-                            title = Path.GetFileNameWithoutExtension(filePath);
-                        }
-                        else
-                        {
-                            root = CreateSequenceRoot(factory, container);
-                            title = root.SequenceTitle;
-                        }
-
-                        sequenceMediator.SetAdvancedSequence(root);
-                    }
-                    finally
-                    {
-                        // NINA switches first and notifies then: after an exception in a listener the new
-                        // sequence is the active one and keeps its symbols
-                        if (root == null || !ReferenceEquals(GetMainContainer(), root))
-                            oldSymbols.Restore();
-                    }
-
-                    ResetIdCounterAndMap();
-                    FinishSequenceSwitch(root, title);
-                });
+                RunEdit(() => deserialized = SwitchTo(sequenceMediator, factory, jsonContent, filePath));
 
                 if (!deserialized)
                 {
@@ -561,6 +519,53 @@ namespace TouchNStars.Server.Controllers
                     Type = "Error"
                 };
             }
+        }
+
+        /// <summary>
+        /// The same steps as NINA's own LoadSequenceFromFile, within RunEdit. False if it is no sequence.
+        /// </summary>
+        /// <param name="filePath">Null for a sequence that comes from no file: it keeps the title it has.</param>
+        /// <param name="refusesUnknown">Otherwise NINA's placeholder for what it does not know is loaded.</param>
+        internal static bool SwitchTo(ISequenceMediator sequenceMediator, ISequencerFactory factory, string json, string filePath, bool refusesUnknown = false)
+        {
+            var converter = new SequenceJsonConverter(factory);
+            ISequenceRootContainer root = null;
+            string title = null;
+            var oldSymbols = new UserSymbolBackup();
+            try
+            {
+                // The global user symbols belong to the old sequence and must go before the
+                // new one registers its own
+                UserSymbol.ClearUserSymbols();
+                var container = filePath == null ? converter.Deserialize(json) : converter.Deserialize(json, filePath);
+                if (container == null || (refusesUnknown && container.GetType().Name == "UnknownSequenceContainer"))
+                    return false;
+
+                // A saved target or template goes into a new sequence's target area, as in NINA
+                if (container is ISequenceRootContainer loadedRoot)
+                {
+                    root = loadedRoot;
+                    title = filePath == null ? root.SequenceTitle : Path.GetFileNameWithoutExtension(filePath);
+                }
+                else
+                {
+                    root = CreateSequenceRoot(factory, container);
+                    title = root.SequenceTitle;
+                }
+
+                sequenceMediator.SetAdvancedSequence(root);
+            }
+            finally
+            {
+                // NINA switches first and notifies then: after an exception in a listener the new
+                // sequence is the active one and keeps its symbols
+                if (root == null || !ReferenceEquals(GetMainContainer(), root))
+                    oldSymbols.Restore();
+            }
+
+            ResetIdCounterAndMap();
+            FinishSequenceSwitch(root, title);
+            return true;
         }
 
         /// <summary>
@@ -807,12 +812,12 @@ namespace TouchNStars.Server.Controllers
             }
         }
 
-        private static string GetSequenceFolder()
+        internal static string GetSequenceFolder()
         {
             return TouchNStars.Mediators?.Profile?.ActiveProfile?.SequenceSettings?.DefaultSequenceFolder;
         }
 
-        private static bool IsInsideFolder(string fullPath, string folder)
+        internal static bool IsInsideFolder(string fullPath, string folder)
         {
             var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                        + Path.DirectorySeparatorChar;
@@ -1325,7 +1330,7 @@ namespace TouchNStars.Server.Controllers
         /// <summary>
         /// Runs a structural edit on the UI thread, one at a time
         /// </summary>
-        private static void RunEdit(Action edit)
+        internal static void RunEdit(Action edit)
         {
             OnUiThread(() =>
             {
@@ -4606,7 +4611,7 @@ namespace TouchNStars.Server.Controllers
         /// save would then overwrite that file; the title is set in two steps so that the change is
         /// raised even when the new sequence carries the same one.
         /// </summary>
-        private void FinishSequenceSwitch(ISequenceRootContainer root, string title)
+        private static void FinishSequenceSwitch(ISequenceRootContainer root, string title)
         {
             root.SequenceTitle = title + " ";
             root.SequenceTitle = title;
@@ -4630,27 +4635,32 @@ namespace TouchNStars.Server.Controllers
         /// the template library, and the content of those already filled. The others are filled when
         /// they are expanded or run, as in NINA. Templates with open edits are left alone.
         /// </summary>
-        internal static void ResolveLinkedTemplates(ISequenceContainer container, int depth)
+        /// <param name="fillsAll">Fills the others too, as NINA does before a start.</param>
+        /// <returns>Whether NINA is still reading a template that is needed.</returns>
+        internal static bool ResolveLinkedTemplates(ISequenceContainer container, int depth, bool fillsAll = false)
         {
             if (depth > 64)
             {
                 Logger.Warning("Linked template refresh stopped because the linked template nesting is too deep.");
-                return;
+                return false;
             }
 
+            bool isLoading = false;
             if (container is LinkedTemplateContainer linkedTemplate)
             {
                 if (linkedTemplate.HasOpenEdits)
-                    return;
+                    return false;
 
-                if (linkedTemplate.IsMaterialized)
+                if (fillsAll || linkedTemplate.IsMaterialized)
                     linkedTemplate.TryResolveTemplate();
                 else
                     linkedTemplate.RefreshLinkState();
+                isLoading = linkedTemplate.LinkState == TemplateLinkState.Loading;
             }
 
             foreach (var child in container.GetItemsSnapshot().OfType<ISequenceContainer>())
-                ResolveLinkedTemplates(child, depth + 1);
+                isLoading |= ResolveLinkedTemplates(child, depth + 1, fillsAll);
+            return isLoading;
         }
 
         /// <summary>
@@ -4696,7 +4706,7 @@ namespace TouchNStars.Server.Controllers
         /// <summary>
         /// Helper method to get the Sequence2VM from the sequence mediator
         /// </summary>
-        private NINA.ViewModel.Sequencer.ISequence2VM GetSequence2VM()
+        internal static NINA.ViewModel.Sequencer.ISequence2VM GetSequence2VM()
         {
             try
             {
@@ -4722,7 +4732,7 @@ namespace TouchNStars.Server.Controllers
         /// <summary>
         /// Helper method to get the sequence factory from the mediator
         /// </summary>
-        private ISequencerFactory GetFactory()
+        internal static ISequencerFactory GetFactory()
         {
             try
             {

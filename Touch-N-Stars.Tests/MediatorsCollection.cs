@@ -17,6 +17,7 @@ internal sealed class MediatorsScope : IDisposable
     private readonly object? previous = Property.GetValue(null);
 
     public MediatorsScope(params object[] services) => Property.SetValue(null, Create(services));
+    public MediatorsScope(Mediators mediators) => Property.SetValue(null, mediators);
 
     /// <summary>Mediators with these services; those not given are null.</summary>
     public static Mediators Create(params object[] services)

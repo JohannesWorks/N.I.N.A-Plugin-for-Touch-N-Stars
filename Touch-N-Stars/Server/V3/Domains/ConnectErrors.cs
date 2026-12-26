@@ -38,11 +38,12 @@ internal sealed partial class ConnectErrors(INinaLog log)
     private readonly List<Watch> watches = new();
 
     /// <summary>Listens until it is disposed.</summary>
-    public Watch Listen(IReadOnlyCollection<string> files)
+    /// <param name="ignored">A message that says nothing.</param>
+    public Watch Listen(IReadOnlyCollection<string> files, string ignored = null)
     {
         // What was logged before does not belong to it
         log.CatchUp();
-        var watch = new Watch(this, files);
+        var watch = new Watch(this, files, ignored);
         lock (gate)
         {
             foreach (Watch other in watches)
@@ -62,7 +63,7 @@ internal sealed partial class ConnectErrors(INinaLog log)
     [GeneratedRegex(@"^[\w.]+Exception(\s\([^)]*\))?: ")]
     private static partial Regex ExceptionName();
 
-    internal sealed class Watch(ConnectErrors owner, IReadOnlyCollection<string> files) : IDisposable
+    internal sealed class Watch(ConnectErrors owner, IReadOnlyCollection<string> files, string ignored) : IDisposable
     {
         private readonly object gate = new();
         private string own;
@@ -123,7 +124,7 @@ internal sealed partial class ConnectErrors(INinaLog log)
 
         private void Take(string message, bool isOwn)
         {
-            if (message.Length == 0) return;
+            if (message.Length == 0 || message == ignored) return;
             if (message.Length > 300) message = message[..300];
             any = message;
             if (isOwn) own = message;
