@@ -55,6 +55,18 @@ internal static class V3Http
         if (value.Length > MaximumText) throw HttpException.BadRequest($"{field} is longer than {MaximumText} characters");
     }
 
+    public static void Require(bool? value, string field)
+    {
+        if (value == null) throw HttpException.BadRequest($"The body needs {field}, true or false");
+    }
+
+    /// <summary>NaN is out of every range.</summary>
+    public static void Require(double? value, string field, double minimum, double maximum)
+    {
+        if (value == null) throw HttpException.BadRequest($"The body needs a {field}");
+        if (!(value >= minimum && value <= maximum)) throw HttpException.BadRequest($"{field} has to be from {minimum} to {maximum}");
+    }
+
     public static Task SendResult(IHttpContext context, CommandResult result)
     {
         context.Response.StatusCode = result.Status;

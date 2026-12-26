@@ -13,12 +13,14 @@ internal static class ContractFixtures
     public const string Platform = "nina";
 #endif
 
-    private static readonly string Folder = Path.GetFullPath(typeof(ContractFixtures).Assembly
+    private static readonly string Folder = System.IO.Path.GetFullPath(typeof(ContractFixtures).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "TnsContractFixtures").Value!);
+
+    public static string Path(string name) => System.IO.Path.Combine(Folder, name);
 
     public static JsonNode Read(string name)
     {
-        string path = Path.Combine(Folder, name);
+        string path = Path(name);
         Assert.True(File.Exists(path),
             $"Contract fixture not found: {path}. The fixtures live in docs/rebuild/fixtures of the Touch-N-Stars app " +
             "repository. Check it out next to this repository, or build the tests with -p:TnsContractFixtures=<folder> " +

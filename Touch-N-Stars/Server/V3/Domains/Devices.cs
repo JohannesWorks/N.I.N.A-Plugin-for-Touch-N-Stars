@@ -1,0 +1,53 @@
+using System;
+using System.Threading.Tasks;
+using NINA.Core.Model;
+using TouchNStars.Server.Services;
+using TouchNStars.Server.V3.Core;
+
+namespace TouchNStars.Server.V3.Domains;
+
+/// <summary>What the commands of all devices need.</summary>
+internal static class Devices
+{
+    public static readonly CommandResult Done = new(200, new { });
+
+    public static CommandResult NotConnected(string topic) => CommandResult.Failed(409, $"{topic}.notConnected", "The device is not connected");
+
+    public static CommandResult NotSupported(string topic, string what) =>
+        CommandResult.Failed(501, $"{topic}.notSupported", $"The device cannot {what}");
+
+    /// <summary>NINA stumbles over a device that is disconnected while it moves, with an error that says nothing.</summary>
+    public static async Task<T> WhileConnected<T>(string topic, Func<bool> isConnected, Func<Task<T>> work)
+    {
+        try
+        {
+            return await work().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or JobFailedException) && !isConnected())
+        {
+            throw ConnectionLost(topic);
+        }
+    }
+
+    public static JobFailedException ConnectionLost(string topic) => new($"{topic}.notConnected", "The connection to the device was lost");
+
+    /// <summary>Shows what a job does in the status bar of NINA, as if it had been started there.</summary>
+    public static IProgress<ApplicationStatus> Progress(Mediators nina) => new Progress<ApplicationStatus>(status =>
+    {
+        status.Source = "Touch 'N' Stars";
+        nina.ApplicationStatus?.StatusUpdate(status);
+    });
+}
+
+/// <summary>
+/// Who works with the devices outside of the jobs. A running sequence does not count: it may be waiting for the user, who
+/// focuses by hand meanwhile.
+/// </summary>
+/// <param name="busyReason">Why the plugin itself uses a device, null if it does not.</param>
+/// <param name="isFocusing">Whether an autofocus runs, whoever started it.</param>
+internal sealed class OtherUsers(Func<RigDevices, string> busyReason, Func<bool> isFocusing)
+{
+    /// <summary>The answer to a command that would disturb them, null if it may start.</summary>
+    public CommandResult Refuse(string topic, RigDevices devices) =>
+        (isFocusing() ? "An autofocus is running" : busyReason(devices)) is { } reason ? Jobs.Busy(topic, reason) : null;
+}

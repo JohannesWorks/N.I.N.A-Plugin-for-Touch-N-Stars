@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using EmbedIO;
+using System.Linq;
 using NINA.Core.Utility;
+using NINA.Equipment.Equipment;
+using NINA.Equipment.Interfaces;
+using NINA.Equipment.Interfaces.Mediator;
+using NINA.Equipment.Interfaces.ViewModel;
 using TouchNStars.Server.Services;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
@@ -16,26 +22,95 @@ namespace TouchNStars.Server.V3;
 /// </summary>
 internal sealed class V3Server : IDisposable
 {
+    /// <summary>One for each of the twelve devices, and some more for everybody else.</summary>
+    private const int Threads = 32;
+
     private readonly LiveState state;
     private readonly List<ITopicSource> sources;
     private readonly Dialogs dialogs;
     private readonly RequestLog requests;
+    private readonly Jobs jobs;
+    private readonly Connections connections;
+    private readonly DriverExtras extras;
+    private readonly FilterWheelCommands filterWheel;
+    private readonly FocuserCommands focuser;
+    private readonly RotatorCommands rotator;
+    private readonly DomeCommands dome;
+    private readonly SwitchCommands switches;
 
-    /// <param name="dialogHost">Only for tests, as the folder of the autofocus reports.</param>
-    public V3Server(Mediators nina, IDialogHost dialogHost = null, string autofocusReports = null)
+    /// <summary>The connected device of the topics whose driver has more than NINA knows, null while there is none.</summary>
+    private readonly Dictionary<string, Func<IDevice>> drivers;
+
+    /// <param name="dialogHost">Only for tests, like everything that follows.</param>
+    /// <param name="autofocusReports">The folder.</param>
+    /// <param name="busyReason">Why something outside of the jobs uses a device, null if nothing does.</param>
+    public V3Server(Mediators nina, IDialogHost dialogHost = null, string autofocusReports = null,
+        Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null)
     {
         // No errors: on PINS every ERROR in the log can sound the alarm
         Action<string> logWarning = message => Logger.Warning(message);
         state = new LiveState(V3Platform.Capabilities, logWarning: logWarning);
         dialogs = new Dialogs(dialogHost ?? V3Platform.CreateDialogHost(logWarning), state.Session);
         requests = new RequestLog(logWarning);
+        jobs = new Jobs(state, logWarning);
+        List<ITopicSource> work = CreateWorkSources(nina, new AutofocusHost(nina, autofocusReports ?? CoreUtility.AfPath), state, logWarning);
         sources =
         [
             .. CreateSources(nina, state, logWarning),
             new PollingSource("dialogs", dialogs.ReadAsync, state, logWarning),
-            .. CreateWorkSources(nina, new AutofocusHost(nina, autofocusReports ?? CoreUtility.AfPath), state, logWarning),
+            jobs,
+            .. work,
             .. V3Platform.ApplicationSources(state, logWarning)
         ];
+
+        busyReason ??= devices => ImagingActivity.BusyReason(devices, ActivityNames.Sequence);
+        var calls = new DriverCalls(logWarning);
+        var autofocus = new AutofocusStarter(nina, work.OfType<AutofocusSource>().Single());
+        var others = new OtherUsers(busyReason, () => autofocus.IsRunning);
+        connections = new Connections(CreateConnections(nina), jobs, ninaLog ?? new NinaLog());
+        extras = new DriverExtras(calls, jobs, others);
+        filterWheel = new FilterWheelCommands(nina, jobs, others);
+        focuser = new FocuserCommands(nina, jobs, calls, autofocus, others);
+        rotator = new RotatorCommands(nina, jobs, calls, others);
+        dome = new DomeCommands(nina, jobs, calls);
+        switches = new SwitchCommands(nina, jobs);
+        drivers = new Dictionary<string, Func<IDevice>>
+        {
+            ["filterwheel"] = () => Connected(nina.FilterWheel),
+            ["focuser"] = () => Connected(nina.Focuser),
+            ["rotator"] = () => Connected(nina.Rotator)
+        };
+    }
+
+    private static IDevice Connected<THandler, TConsumer, TInfo>(IDeviceMediator<THandler, TConsumer, TInfo> mediator)
+        where THandler : IDeviceVM<TInfo>
+        where TConsumer : IDeviceConsumer<TInfo>
+        where TInfo : DeviceInfo => mediator.GetInfo()?.Connected == true ? mediator.GetDevice() : null;
+
+    /// <summary>Everything NINA can connect to, by topic.</summary>
+    private static Dictionary<string, IDeviceConnection> CreateConnections(Mediators nina)
+    {
+        var connections = new Dictionary<string, IDeviceConnection>
+        {
+            ["camera"] = Create(nina.Camera),
+            ["mount"] = Create(nina.Telescope),
+            ["focuser"] = Create(nina.Focuser),
+            ["filterwheel"] = Create(nina.FilterWheel),
+            ["rotator"] = Create(nina.Rotator),
+            ["dome"] = Create(nina.Dome),
+            ["switch"] = Create(nina.Switch),
+            ["flatdevice"] = Create(nina.FlatDevice),
+            ["weather"] = Create(nina.WeatherData),
+            ["safetymonitor"] = Create(nina.SafetyMonitor),
+            ["guider"] = Create(nina.Guider)
+        };
+        if (V3Platform.GuideCamera(nina) is { } guideCamera) connections["guidecamera"] = Create(guideCamera);
+        return connections;
+
+        static IDeviceConnection Create<THandler, TConsumer, TInfo>(IDeviceMediator<THandler, TConsumer, TInfo> mediator)
+            where THandler : IDeviceVM<TInfo>
+            where TConsumer : IDeviceConsumer<TInfo>
+            where TInfo : DeviceInfo => new DeviceConnection<THandler, TConsumer, TInfo>(mediator);
     }
 
     /// <summary>The devices of this rig, one source per topic.</summary>
@@ -80,13 +155,35 @@ internal sealed class V3Server : IDisposable
     public WebServer AddModules(WebServer server) => server
         .WithModule(new V3ApiModule("/api/v3")
             .Add(() => new StateController(state))
-            .Add(() => new DialogsController(dialogs, requests)))
+            .Add(() => new DialogsController(dialogs, requests))
+            .Add(() => new JobsController(jobs))
+            .Add(() => new FilterWheelController(filterWheel, extras, drivers["filterwheel"], requests))
+            .Add(() => new FocuserController(focuser, extras, drivers["focuser"], requests))
+            .Add(() => new RotatorController(rotator, extras, drivers["rotator"], requests))
+            .Add(() => new DomeController(dome, requests))
+            .Add(() => new SwitchController(switches, requests))
+            .Add(() => new EquipmentController(connections, extras, drivers, requests)))
         .WithModule(new EventSocketGuard("/ws/events"))
         .WithModule(new EventSocket("/ws/events", state)
             .HandleHttpException(V3Http.HandleHttpException)
             .HandleUnhandledException(V3Http.HandleException));
 
-    public void Start() => sources.ForEach(source => source.Start());
+    public void Start()
+    {
+        MakeRoomForDrivers();
+        sources.ForEach(source => source.Start());
+    }
+
+    /// <summary>
+    /// Many drivers block their thread until they are connected, one per device. .NET adds only about one thread a second
+    /// to the few it starts with, one per processor, so connecting a whole rig would keep everybody waiting, this server
+    /// and NINA alike. It only allows them to be created at once; unused ones end again.
+    /// </summary>
+    private static void MakeRoomForDrivers()
+    {
+        ThreadPool.GetMinThreads(out int workers, out int completionPorts);
+        if (workers < Threads) ThreadPool.SetMinThreads(Threads, completionPorts);
+    }
 
     public void Dispose()
     {

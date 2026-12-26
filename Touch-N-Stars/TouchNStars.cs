@@ -1,6 +1,7 @@
 ﻿using NINA.Astrometry.Interfaces;
 using NINA.Core.Utility;
 using NINA.Core.Utility.Notification;
+using NINA.Core.Utility.WindowService;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Equipment.Equipment.MyTelescope;
@@ -11,6 +12,7 @@ using NINA.PlateSolving.Interfaces;
 using NINA.Profile.Interfaces;
 using NINA.Sequencer.Interfaces.Mediator;
 using NINA.Sequencer.Logic;
+using NINA.WPF.Base.Interfaces;
 using NINA.WPF.Base.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.ViewModel;
 using System;
@@ -62,7 +64,9 @@ namespace TouchNStars {
         ISwitchMediator switchMediator = null,
         IWeatherDataMediator weatherData = null,
         IPlateSolverFactory plateSolverFactory = null,
-        IDomeFollower domeFollower = null
+        IDomeFollower domeFollower = null,
+        IAutoFocusVMFactory autofocusFactory = null,
+        IWindowServiceFactory windowFactory = null
 #if PINS
         , IGuideCameraMediator guideCamera = null
 #endif
@@ -101,6 +105,9 @@ namespace TouchNStars {
         public readonly IDomeFollower DomeFollower = domeFollower;
         public readonly ISwitchMediator Switch = switchMediator;
         public readonly IWeatherDataMediator WeatherData = weatherData;
+        // Creates the autofocus NINA is set to, its own or that of a plugin
+        public readonly IAutoFocusVMFactory AutofocusFactory = autofocusFactory;
+        public readonly IWindowServiceFactory WindowFactory = windowFactory;
 #if PINS
         // pins: the guide camera slot next to the imaging camera; disconnecting the guider leaves it connected.
         public readonly IGuideCameraMediator GuideCamera = guideCamera;
@@ -156,7 +163,9 @@ namespace TouchNStars {
                     IDomeMediator domeMediator,
                     ISwitchMediator switchMediator,
                     IWeatherDataMediator weatherDataMediator,
-                    IDomeFollower domeFollower
+                    IDomeFollower domeFollower,
+                    IAutoFocusVMFactory autofocusFactory,
+                    IWindowServiceFactory windowServiceFactory
 #if PINS
                     , IGuideCameraMediator guideCameraMediator
 #endif
@@ -198,7 +207,9 @@ namespace TouchNStars {
                             switchMediator,
                             weatherDataMediator,
                             plateSolverFactory,
-                            domeFollower
+                            domeFollower,
+                            autofocusFactory,
+                            windowServiceFactory
 #if PINS
                             , guideCameraMediator
 #endif

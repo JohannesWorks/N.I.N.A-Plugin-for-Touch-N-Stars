@@ -56,7 +56,7 @@ public class SecureObservatoryServiceTests
                 if (a.StopThrows) throw new InvalidOperationException("refused");
                 if (!a.IgnoresStop) a.Running = false;
                 return Task.CompletedTask;
-            })).ToList();
+            }) { GuidingRestart = a.GuidingRestart }).ToList();
         public bool IsSequenceRunning() => SequenceRunning;
         public void StopSequence() { Calls.Add("stop_sequence"); if (!SequenceIgnoresStop) SequenceRunning = false; }
         public bool CameraConnected() => CameraOn;
@@ -67,6 +67,7 @@ public class SecureObservatoryServiceTests
         public Task<bool> WarmCamera(TimeSpan duration, CancellationToken token) { Calls.Add($"warm {duration.TotalMinutes}"); if (WarmResult) Cooling = false; return Task.FromResult(WarmResult); }
         public bool GuiderConnected() => GuiderOn;
         public Task<bool> StopGuiding(CancellationToken token) { Calls.Add("stop_guiding"); return Task.FromResult(true); }
+        public Task DisconnectGuider() { Calls.Add("disconnect guider"); GuiderOn = false; return Task.CompletedTask; }
         public bool MountConnected() => MountOn;
         public bool MountParked() => MountOn && Parked;
         public bool MountCanPark() => MountOn && CanPark;
@@ -124,6 +125,38 @@ public class SecureObservatoryServiceTests
         public bool Running = true;
         public bool IgnoresStop;
         public bool StopThrows;
+        public TimeSpan? GuidingRestart;
+    }
+
+    /// <summary>A canceled autofocus moves the focuser back, restores the filter and starts guiding again.</summary>
+    [Fact]
+    public async Task GuidingIsStoppedOnlyAfterAnAutofocusHasCleanedUp()
+    {
+        var autofocus = new FakeActivity("autofocus") { IgnoresStop = true, GuidingRestart = TimeSpan.FromSeconds(10) };
+        var rig = new FakeRig { Activities = { autofocus } };
+        SecureObservatoryService service = Service(rig);
+
+        service.Start(new SecureObservatoryOptions { Disconnect = false });
+        await Task.Delay(600);
+        Assert.Equal(["stop autofocus"], rig.Calls);
+        autofocus.Running = false;
+        await service.Run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(["stop autofocus", "stop_guiding", "park"], rig.Calls.Take(3));
+        Assert.Equal(SecureRunState.Done, service.GetStatus().State);
+    }
+
+    [Fact]
+    public async Task AnAutofocusThatDoesNotEndCannotGuideTheParkedMount()
+    {
+        var autofocus = new FakeActivity("autofocus") { IgnoresStop = true, GuidingRestart = TimeSpan.FromMilliseconds(50) };
+        var rig = new FakeRig { Activities = { autofocus } };
+
+        var status = await RunToEnd(Service(rig));
+
+        Assert.Equal(["stop autofocus", "stop_guiding", "disconnect guider", "park"], rig.Calls.Take(4));
+        Assert.Equal(SecureStepState.Failed, StepOf(status, SecureObservatoryService.StopActivities).State);
+        Assert.Equal(SecureStepState.Done, StepOf(status, SecureObservatoryService.StopGuiding).State);
     }
 
     private static SecureObservatoryService Service(FakeRig rig) => new(rig)

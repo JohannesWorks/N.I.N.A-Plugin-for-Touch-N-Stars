@@ -57,7 +57,7 @@ public static class ImagingActivity
             return "The end-of-night shutdown is running (it stops everything and parks the mount). Wait until it has finished.";
         }
 
-        if (IsSequenceRunning())
+        if (!Mine(ActivityNames.Sequence) && IsSequenceRunning())
         {
             return "A sequence is running (also while it waits for its start). It uses the equipment: stop it first.";
         }
@@ -70,8 +70,9 @@ public static class ImagingActivity
             }
 
             // Without HocusFocus's own flag the autofocus state is TNS's afRun, which can stay set after an autofocus
-            // that NINA, the sequence or MCP ended: not trusted for a refusal.
-            if (activity.Name == ActivityNames.Autofocus && FilterOffsetController.IsHocusFocusAutoFocusInProgress() != true)
+            // that NINA, the sequence or MCP ended: not trusted for a refusal. One started over /api/v3 is known for sure.
+            if (activity.Name == ActivityNames.Autofocus && !V3.Domains.AutofocusStarter.IsActive
+                && FilterOffsetController.IsHocusFocusAutoFocusInProgress() != true)
             {
                 continue;
             }
@@ -175,4 +176,7 @@ public static class ActivityNames
     public const string OptimizerSweep = "star detection optimizer sweep";
     public const string TenMicronBuild = "10micron model build";
     public const string EndOfNight = "end-of-night shutdown";
+
+    /// <summary>Not a job: for a caller that may go beside a running sequence.</summary>
+    public const string Sequence = "sequence";
 }

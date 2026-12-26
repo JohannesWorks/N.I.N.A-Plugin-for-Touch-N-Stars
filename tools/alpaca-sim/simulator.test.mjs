@@ -44,13 +44,14 @@ beforeEach(async () => {
   await put('connected', { Connected: 'True' });
 });
 
-test('management names camera and focuser', async () => {
+test('management names camera, focuser and dome', async () => {
   const read = async (path) => (await (await fetch(`${simulator.url}/management/${path}`)).json()).Value;
   assert.deepEqual(await read('apiversions'), [1]);
   assert.equal((await read('v1/description')).ServerName, 'TNS Simulator');
-  const [camera, focuser, ...others] = await read('v1/configureddevices');
+  const [camera, focuser, dome, ...others] = await read('v1/configureddevices');
   assert.deepEqual([camera.DeviceName, camera.DeviceType, camera.DeviceNumber], ['TNS Simulator Camera', 'Camera', 0]);
-  assert.deepEqual([focuser.DeviceName, focuser.DeviceType, focuser.DeviceNumber, others.length], ['TNS Simulator Focuser', 'Focuser', 0, 0]);
+  assert.deepEqual([focuser.DeviceName, focuser.DeviceType, focuser.DeviceNumber], ['TNS Simulator Focuser', 'Focuser', 0]);
+  assert.deepEqual([dome.DeviceName, dome.DeviceType, dome.DeviceNumber, others.length], ['TNS Simulator Dome', 'Dome', 0, 0]);
   assert.match(camera.UniqueID, /^[0-9a-f-]{36}$/);
 });
 
@@ -320,6 +321,47 @@ test('starts from the command line, refuses a taken port', async () => {
   await once(server, 'exit');
   const [code] = await once(start('--port', String(simulator.port)), 'exit');
   assert.equal(code, 1);
+});
+
+test('an abort leaves the roof of the dome half open, and closing it again helps', async () => {
+  const { Dome } = await import('./dome.mjs');
+  const dome = new Dome(3);
+  const after = (seconds) => {
+    dome.updatedAt -= seconds * 1000;
+    dome.advance();
+    return dome.snapshot();
+  };
+  dome.members.openshutter.put();
+  assert.equal(dome.members.slewing.get(), true);
+  assert.equal(after(13).shutter, 'open');
+  assert.equal(dome.members.slewing.get(), false);
+  dome.members.closeshutter.put();
+  after(6);
+  dome.members.abortslew.put();
+  const aborted = after(20);
+  assert.equal(aborted.shutter, 'error');
+  assert.equal(aborted.abortedShutter, 1);
+  near(aborted.opened, 0.5, 0.01);
+  dome.members.closeshutter.put();
+  assert.equal(after(7).shutter, 'closed');
+});
+
+test('the dome turns the short way, parks and finds home', async () => {
+  const { Dome } = await import('./dome.mjs');
+  const dome = new Dome(3);
+  const after = (seconds) => {
+    dome.updatedAt -= seconds * 1000;
+    dome.advance();
+    return dome.snapshot();
+  };
+  dome.members.slewtoazimuth.put(() => '340');
+  assert.equal(after(1.1).azimuth, 340);
+  dome.members.park.put();
+  assert.equal(after(1).atPark, false);
+  assert.equal(after(5).atPark, true);
+  dome.members.findhome.put();
+  const home = after(5);
+  assert.deepEqual([home.atHome, home.atPark, home.azimuth, home.goal], [true, false, 0, null]);
 });
 
 test('stars get wider away from the best position of the focuser', async () => {

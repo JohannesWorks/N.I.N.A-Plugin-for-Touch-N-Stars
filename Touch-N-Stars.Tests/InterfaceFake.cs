@@ -9,6 +9,11 @@ public class InterfaceFake : DispatchProxy
 {
     public Func<MethodInfo, object?[]?, object?>? Handler { get; set; }
 
+    /// <summary>For mediators: named as in NINA, where the plugin finds the view model of a device by reflection.</summary>
+    protected object? handler;
+
+    public static void SetViewModel(object mediator, object? viewModel) => ((InterfaceFake)mediator).handler = viewModel;
+
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         object? result = Handler?.Invoke(targetMethod!, args);

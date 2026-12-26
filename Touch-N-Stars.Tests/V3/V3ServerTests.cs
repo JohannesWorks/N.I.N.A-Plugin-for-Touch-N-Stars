@@ -41,8 +41,8 @@ public sealed class V3ServerTests : IAsyncLifetime
         public string Fail() => throw new InvalidOperationException("driver gone");
     }
 
-    /// <summary>Dialogs, sequence, autofocus, flats and images, and on PINS messages and progress as well.</summary>
-    private static readonly int ApplicationTopics = ContractFixtures.Platform == "pins" ? 7 : 5;
+    /// <summary>Dialogs, jobs, sequence, autofocus, flats and images, and on PINS messages and progress as well.</summary>
+    private static readonly int ApplicationTopics = ContractFixtures.Platform == "pins" ? 8 : 6;
 
     private readonly CancellationTokenSource lifetime = new();
     private readonly int port = TestPort.Free();

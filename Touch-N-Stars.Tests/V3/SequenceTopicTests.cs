@@ -33,6 +33,12 @@ internal sealed class FakeSequencer
 {
     public class Navigation : InterfaceFake;
 
+    /// <summary>NINA's class has the property, but not the interface.</summary>
+    public class SimpleSequence : InterfaceFake
+    {
+        public bool IsRunning { get; set; }
+    }
+
     public FakeSequencer(ISequenceRootContainer? root = null)
     {
         Root = root;
@@ -43,11 +49,14 @@ internal sealed class FakeSequencer
             "get_IsRunning" => Running,
             _ => null
         });
+        var simple = DispatchProxy.Create<NINA.ViewModel.Interfaces.ISimpleSequenceVM, SimpleSequence>();
+        Simple = (SimpleSequence)(object)simple;
         var navigation = DispatchProxy.Create<ISequenceNavigationVM, Navigation>();
         ((Navigation)(object)navigation).Handler = (m, _) => m.Name switch
         {
             "get_Initialized" => Initialized,
             "get_Sequence2VM" => sequence2,
+            "get_SimpleSequenceVM" => simple,
             _ => null
         };
         Register = () => Mediator.RegisterSequenceNavigation(navigation);
@@ -58,6 +67,7 @@ internal sealed class FakeSequencer
     public SequenceMediator Mediator { get; set; } = new();
     public ISequenceRootContainer? Root { get; set; }
     public bool Running { get; set; }
+    public SimpleSequence Simple { get; }
     public bool Initialized { get; set; } = true;
     public bool Broken { get; set; }
 

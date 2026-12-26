@@ -28,6 +28,7 @@ internal sealed class FakeCamera : IFakeDevice
     public FakeCamera(Func<Func<MethodInfo, object?[]?, object?>, ICameraMediator> create, string? name = null)
     {
         this.name = name;
+        Connection = new FakeConnection(this);
         Mediator = create((method, args) =>
         {
             switch (method.Name)
@@ -49,15 +50,29 @@ internal sealed class FakeCamera : IFakeDevice
                     if (UnregisterFails) throw new InvalidOperationException("driver gone");
                     Consumers.Remove((ICameraConsumer)args![0]!);
                     return null;
-                default: return null;
+                case "GetInfo": return Info;
+                case "RegisterCaptureBlock":
+                    if (CaptureBlock != null) throw new Exception("CameraMediator already blocked by " + CaptureBlock);
+                    CaptureBlock = args![0];
+                    return null;
+                case "ReleaseCaptureBlock":
+                    if (CaptureBlock == args![0]) CaptureBlock = null;
+                    return null;
+                case "IsFreeToCapture": return CaptureBlock == null || CaptureBlock == args![0];
+                default: return Connection.Answer(method);
             }
         });
+        InterfaceFake.SetViewModel(Mediator, Connection);
     }
 
     public ICameraMediator Mediator { get; }
+    public FakeConnection Connection { get; }
     public List<ICameraConsumer> Consumers { get; } = new();
     public CameraInfo Info { get; set; } = Disconnected();
     public double TargetTemp { get; set; } = -10;
+
+    /// <summary>Whoever takes pictures and keeps everybody else from it.</summary>
+    public object? CaptureBlock { get; set; }
     public bool TempChangeRunning { get; set; } = true;
     public int TempChangeRunningReads { get; private set; }
     public bool ReadFails { get; set; }

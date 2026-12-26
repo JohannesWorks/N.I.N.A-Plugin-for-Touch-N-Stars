@@ -106,12 +106,14 @@ internal sealed class AutofocusSource : ITopicSource, IFocuserConsumer
     /// <summary>How many polls to wait for the report of a run: NINA writes it before the end, but may be late.</summary>
     private const int ReportAttempts = 10;
     private const int PollsPerCatchUp = 10;
+    private static readonly TimeSpan LongestRun = TimeSpan.FromMinutes(30);
 
     private readonly IFocuserMediator focuser;
     private readonly IAutofocusHost host;
     private readonly Action<string> logWarning;
     private readonly AutofocusRuns runs;
     private readonly PollingSource source;
+    private readonly TimeProvider time;
     private readonly object gate = new();
     private bool registered;
     private bool disposed;
@@ -131,8 +133,30 @@ internal sealed class AutofocusSource : ITopicSource, IFocuserConsumer
         this.focuser = focuser;
         this.host = host;
         this.logWarning = logWarning;
-        runs = new AutofocusRuns(time ?? TimeProvider.System);
+        this.time = time ?? TimeProvider.System;
+        runs = new AutofocusRuns(this.time);
         source = new PollingSource("autofocus", () => Task.FromResult<object>(Read()), state, logWarning, time);
+    }
+
+    /// <summary>
+    /// A run that was seen to begin and not to end. An old one does not count: with a log that leaves warnings out the
+    /// end of a failed run is never seen.
+    /// </summary>
+    public bool IsRunning => runs.Read().Run is { } run && !(time.GetUtcNow() - run.StartedAt > LongestRun);
+
+    /// <summary>How many runs have begun so far.</summary>
+    public int Started => runs.Started;
+
+    /// <summary>
+    /// For whoever has started a run and knows that it is over. Otherwise the end of one without success only shows in the
+    /// log, which may be set to leave it out.
+    /// </summary>
+    /// <param name="before">What <see cref="Started"/> was before the run.</param>
+    /// <returns>False if it was seen and did not succeed.</returns>
+    public bool Finish(int before, bool canceled)
+    {
+        host.CatchUpWithLog();
+        return runs.Finish(before, canceled);
     }
 
     public void Start()

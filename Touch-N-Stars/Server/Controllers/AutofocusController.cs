@@ -46,6 +46,18 @@ public class AutofocusController : WebApiController
                 };
             }
 
+            // The ninaAPI only knows its own and would start a second one beside it
+            if (V3.Domains.AutofocusStarter.IsActive)
+            {
+                const string running = "An autofocus is already running";
+                return new Dictionary<string, object>()
+                {
+                    { "Success", false },
+                    { "Error", running },
+                    { "message", $"Fehler beim Starten des Autofokus: {running}" },
+                };
+            }
+
             bool wasRunning = DataContainer.afRun;
             DataContainer.afRun = true;
             DataContainer.newAfGraph = false;
@@ -95,8 +107,11 @@ public class AutofocusController : WebApiController
 
         if (stop)
         {
+            bool isOwn = V3.Domains.AutofocusStarter.CancelCurrent();
             DataContainer.afRun = false;
             DataContainer.newAfGraph = false;
+            // One started through /api/v3 is not known to the ninaAPI
+            if (isOwn) return new Dictionary<string, object>() { { "message", "Autofokus gestoppt" } };
 
             try
             {
@@ -142,7 +157,7 @@ public class AutofocusController : WebApiController
     /// the run (focuser return, filter restore, guiding restart), while afRun clears before it. afRun otherwise.
     /// </summary>
     internal static bool IsAutofocusRunning()
-        => FilterOffsetController.IsHocusFocusAutoFocusInProgress() ?? DataContainer.afRun;
+        => V3.Domains.AutofocusStarter.IsActive || (FilterOffsetController.IsHocusFocusAutoFocusInProgress() ?? DataContainer.afRun);
 
     /// <summary>
     /// Asks the Advanced API to cancel its autofocus. A refusal is only logged: it also comes when the autofocus was
@@ -150,6 +165,8 @@ public class AutofocusController : WebApiController
     /// </summary>
     internal static async Task CancelAutofocusAsync()
     {
+        // One started through /api/v3 is not known to the Advanced API
+        if (V3.Domains.AutofocusStarter.CancelCurrent()) return;
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         HttpResponseMessage response = await client.GetAsync(await AutofocusUrl() + "?cancel=true");
         ApiResponse apiResponse = response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<ApiResponse>() : null;

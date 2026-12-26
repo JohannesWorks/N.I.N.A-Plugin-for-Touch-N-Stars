@@ -6,6 +6,7 @@ using NINA.Core.Interfaces;
 using NINA.Core.Locale;
 using NINA.Core.Model.Equipment;
 using NINA.Core.Utility;
+using NINA.Core.Utility.WindowService;
 using NINA.Equipment.Equipment;
 using NINA.Equipment.Equipment.MyDome;
 using NINA.Equipment.Equipment.MyFilterWheel;
@@ -21,7 +22,10 @@ using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Profile;
 using NINA.Profile.Interfaces;
+using NINA.WPF.Base.Interfaces;
 using NINA.WPF.Base.Interfaces.Mediator;
+using NINA.WPF.Base.Interfaces.ViewModel;
+using NINA.WPF.Base.Utility.AutoFocus;
 
 namespace TouchNStars.Tests.V3;
 
@@ -41,6 +45,9 @@ internal interface IFakeDevice
     void Break();
 
     void Broadcast();
+
+    /// <summary>How NINA connects to it.</summary>
+    FakeConnection Connection { get; }
 }
 
 /// <summary>A mediator that hands over one info object, like NINA's: at once when registering and with every broadcast.</summary>
@@ -56,6 +63,7 @@ internal sealed class FakeDevice<TMediator, TConsumer, TInfo> : IFakeDevice
     {
         this.connected = connected;
         Info = connected();
+        Connection = new FakeConnection(this);
         Mediator = InterfaceFake.Create<TMediator>((method, args) =>
         {
             switch (method.Name)
@@ -70,10 +78,21 @@ internal sealed class FakeDevice<TMediator, TConsumer, TInfo> : IFakeDevice
                     if (UnregisterFails) throw new InvalidOperationException("driver gone");
                     Consumers.Remove((TConsumer)args![0]!);
                     return null;
-                default: return other?.Invoke(method, args);
+                case "GetInfo": return Info;
+                case "GetDevice": return Driver ?? other?.Invoke(method, args);
+                default: return Connection.Answer(method) ?? Command?.Invoke(method, args) ?? other?.Invoke(method, args);
             }
         });
+        InterfaceFake.SetViewModel(Mediator, Connection);
     }
+
+    public FakeConnection Connection { get; }
+
+    /// <summary>What NINA does when it is told to move or switch the device.</summary>
+    public Func<MethodInfo, object?[]?, object?>? Command { get; set; }
+
+    /// <summary>The device NINA is connected to.</summary>
+    public IDevice? Driver { get; set; }
 
     public TMediator Mediator { get; }
     public List<TConsumer> Consumers { get; } = new();
@@ -121,6 +140,29 @@ internal sealed class FakeImages
     public void Save(ImageSavedEventArgs? image) => ImageSaved?.Invoke(this, image!);
 }
 
+/// <summary>The autofocus of NINA, or of the plugin that has taken over.</summary>
+internal sealed class FakeAutofocus
+{
+    public FakeAutofocus()
+    {
+        Factory = InterfaceFake.Create<IAutoFocusVMFactory>((method, _) => method.Name != "Create" ? null :
+            InterfaceFake.Create<IAutoFocusVM>((start, args) => start.Name == "StartAutoFocus" ? Run((FilterInfo?)args![0], (CancellationToken)args[1]!) : null));
+        IWindowService window = InterfaceFake.Create<IWindowService>((method, _) =>
+        {
+            lock (WindowCalls) WindowCalls.Add(method.Name);
+            return null;
+        });
+        Windows = InterfaceFake.Create<IWindowServiceFactory>((_, _) => window);
+    }
+
+    public IAutoFocusVMFactory Factory { get; }
+    public IWindowServiceFactory Windows { get; }
+    public List<string> WindowCalls { get; } = new();
+
+    /// <summary>Null is what NINA returns if it did not work.</summary>
+    public Func<FilterInfo?, CancellationToken, Task<AutoFocusReport?>> Run { get; set; } = (_, _) => Task.FromResult<AutoFocusReport?>(new AutoFocusReport());
+}
+
 /// <summary>All devices of a NINA, connected to begin with, and what else the topics read.</summary>
 internal sealed class FakeRig
 {
@@ -156,6 +198,8 @@ internal sealed class FakeRig
                 case "get_IsFollowing": return DomeIsFollowing;
                 case "get_IsSynchronized": return DomeIsSynchronized;
                 case "add_PropertyChanged": FollowerChanged += (PropertyChangedEventHandler)args![0]!; return null;
+                case "GetSynchronizedDomeCoordinates": return DomeTarget?.Invoke((TelescopeInfo)args![0]!);
+                case "IsDomeWithinTolerance": return Math.Abs(((Angle)args![0]!).Degree - ((TopocentricCoordinates)args[1]!).Azimuth.Degree) < 1;
                 case "remove_PropertyChanged":
                     if (UnsubscribingFails) throw new InvalidOperationException("driver gone");
                     FollowerChanged -= (PropertyChangedEventHandler)args![0]!;
@@ -163,12 +207,24 @@ internal sealed class FakeRig
                 default: return null;
             }
         });
+        IRotatorSettings rotatorSettings = InterfaceFake.Create<IRotatorSettings>((method, args) =>
+        {
+            if (method.Name == "set_Reverse2") RotatorReverseInProfile = (bool)args![0]!;
+            return null;
+        });
         Profile = InterfaceFake.Create<IProfileService>((method, args) =>
         {
             switch (method.Name)
             {
                 case "get_ActiveProfile":
-                    return InterfaceFake.Create<IProfile>((property, _) => property.Name == "get_FilterWheelSettings" ? FilterSettings : null);
+                    return InterfaceFake.Create<IProfile>((property, _) => property.Name switch
+                    {
+                        "get_FilterWheelSettings" => FilterSettings,
+                        "get_FocuserSettings" => FocuserSettings,
+                        "get_DomeSettings" => DomeSettings,
+                        "get_RotatorSettings" => rotatorSettings,
+                        _ => null
+                    });
                 case "add_ProfileChanged": ProfileChanged += (EventHandler)args![0]!; return null;
                 case "remove_ProfileChanged":
                     if (UnsubscribingFails) throw new InvalidOperationException("driver gone");
@@ -177,6 +233,9 @@ internal sealed class FakeRig
                 default: return null;
             }
         });
+        Focuser.Driver = FocuserDriver.Focuser();
+        Rotator.Driver = RotatorDriver.Rotator();
+        Dome.Driver = DomeDriver.Dome(() => Dome.Info.ShutterStatus);
         Devices = new Dictionary<string, IFakeDevice>
         {
             ["camera"] = Camera,
@@ -194,7 +253,8 @@ internal sealed class FakeRig
         object[] services =
         [
             Camera.Mediator, Mount.Mediator, Focuser.Mediator, FilterWheel.Mediator, Rotator.Mediator, Dome.Mediator, Follower,
-            Switch.Mediator, FlatDevice.Mediator, Weather.Mediator, SafetyMonitor.Mediator, Guider.Mediator, Profile, Images.Mediator
+            Switch.Mediator, FlatDevice.Mediator, Weather.Mediator, SafetyMonitor.Mediator, Guider.Mediator, Profile, Images.Mediator,
+            Autofocus.Factory, Autofocus.Windows
         ];
 #if PINS
         GuideCamera = new FakeCamera(handler => InterfaceFake.Create<IGuideCameraMediator>(handler), "Guide camera") { TempChangeRunning = false };
@@ -211,6 +271,12 @@ internal sealed class FakeRig
     public Mediators Mediators { get; }
 
     public FakeImages Images { get; } = new();
+
+    public FakeMotionDevice FocuserDriver { get; } = new();
+    public FakeMotionDevice RotatorDriver { get; } = new();
+    public FakeMotionDevice DomeDriver { get; } = new();
+
+    public FakeAutofocus Autofocus { get; } = new();
 
     /// <summary>Whether leaving an event of the guider, the dome follower or the profile throws.</summary>
     public bool UnsubscribingFails { get; set; }
@@ -239,6 +305,9 @@ internal sealed class FakeRig
 
     /// <summary>The filters of the active profile, in NINA's own class because of its notifications.</summary>
     public FilterWheelSettings FilterSettings { get; set; } = Filters("L", "Ha");
+    public IFocuserSettings FocuserSettings { get; } = new FocuserSettings();
+    public IDomeSettings DomeSettings { get; } = new DomeSettings { RefuseUnsafeShutterMove = false, RefuseUnsafeShutterOpenSansSafetyDevice = false };
+    public bool RotatorReverseInProfile { get; set; }
     public IProfileService Profile { get; }
     public event EventHandler? ProfileChanged;
     public int ProfileSubscribers => ProfileChanged?.GetInvocationList().Length ?? 0;
@@ -279,6 +348,12 @@ internal sealed class FakeRig
     public IDomeFollower Follower { get; }
     public bool DomeIsFollowing { get; set; } = true;
     public bool DomeIsSynchronized { get; set; } = true;
+
+    /// <summary>Where NINA would turn the dome to for this mount.</summary>
+    public Func<TelescopeInfo, TopocentricCoordinates?>? DomeTarget { get; set; }
+
+    public static TopocentricCoordinates Horizontal(double azimuth) =>
+        new(Angle.ByDegree(azimuth), Angle.ByDegree(40), Angle.ByDegree(48), Angle.ByDegree(11), 520, Clock);
     public event PropertyChangedEventHandler? FollowerChanged;
     public int FollowerSubscribers => FollowerChanged?.GetInvocationList().Length ?? 0;
     public void ReportFollower(string property) => FollowerChanged?.Invoke(Follower, new PropertyChangedEventArgs(property));

@@ -90,6 +90,9 @@ public sealed class SecureObservatoryService
     private DateTime? finishedAt;
     private CancellationTokenSource cancel;
 
+    /// <summary>An activity that starts guiding again at its end has not ended in time. Only used by the run.</summary>
+    private bool guidingMayRestart;
+
     internal SecureObservatoryService(ISecureObservatoryRig rig)
     {
         this.rig = rig;
@@ -186,6 +189,7 @@ public sealed class SecureObservatoryService
 
     private async Task RunAsync(CancellationToken token)
     {
+        guidingMayRestart = false;
         try
         {
             await Step(StopSequence, () => StopSequenceAsync(token), token);
@@ -333,12 +337,13 @@ public sealed class SecureObservatoryService
             }
         }
 
-        DateTime deadline = DateTime.UtcNow + ActivityStopGrace;
-        while (running.Any(activity => activity.IsRunning()) && DateTime.UtcNow < deadline)
+        DateTime stopped = DateTime.UtcNow;
+        while (running.Any(activity => activity.IsRunning() && DateTime.UtcNow < stopped + (activity.GuidingRestart ?? ActivityStopGrace)))
         {
             await Task.Delay(PollInterval, token);
         }
 
+        guidingMayRestart = running.Any(activity => activity.GuidingRestart != null && activity.IsRunning());
         var stillRunning = running.Where(activity => activity.IsRunning()).Select(activity => activity.Name).Union(failed).ToList();
         string names = string.Join(", ", running.Select(activity => activity.Name));
         return stillRunning.Count == 0
@@ -365,7 +370,18 @@ public sealed class SecureObservatoryService
         }
 
         // PHD2 returns false when it was not guiding; nothing guides either way.
-        bool stopped = await rig.StopGuiding(token);
+        bool stopped;
+        try
+        {
+            stopped = await rig.StopGuiding(token);
+        }
+        finally
+        {
+            // Nothing else keeps NINA from guiding a parked mount later
+            if (guidingMayRestart) await Task.Run(rig.DisconnectGuider, CancellationToken.None).WaitAsync(StateSettleTimeout, CancellationToken.None);
+        }
+
+        if (guidingMayRestart) return StepResult.Ok("Guider disconnected: an autofocus that does not end would start guiding again.");
         return StepResult.Ok(stopped ? "Guiding stopped." : "Guiding was not running.");
     }
 

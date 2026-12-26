@@ -4313,6 +4313,12 @@ namespace TouchNStars.Server.Controllers
                     return new ApiResponse { Success = false, Error = "Sequence mediator not initialized", StatusCode = 400, Type = "Error" };
                 }
 
+                // It holds the camera, and NINA would only say that somebody does
+                if (V3.Domains.AutofocusStarter.IsActive)
+                {
+                    return RunningConflict("Cannot start the sequence while an autofocus is running");
+                }
+
                 try
                 {
                     await sequenceMediator.StartAdvancedSequence(skipValidation);

@@ -23,7 +23,11 @@ internal sealed record RigDevice(string Name, Func<Task> Disconnect);
 /// A job besides the advanced sequence that holds the camera, focuser, flat panel or mount (autofocus, flats, ...).
 /// The shutdown stops it before it moves hardware, so it does not take a device away in the middle of a run.
 /// </summary>
-internal sealed record RigActivity(string Name, Func<bool> IsRunning, Func<Task> Stop);
+internal sealed record RigActivity(string Name, Func<bool> IsRunning, Func<Task> Stop)
+{
+    /// <summary>How long it may clean up after the stop, for one that starts guiding again at its end. Null for all others.</summary>
+    public TimeSpan? GuidingRestart { get; init; }
+}
 
 /// <summary>
 /// The parts of the rig the end-of-night shutdown reads and moves. An interface so that the order of the steps and
@@ -49,6 +53,7 @@ internal interface ISecureObservatoryRig
 
     bool GuiderConnected();
     Task<bool> StopGuiding(CancellationToken token);
+    Task DisconnectGuider();
 
     bool MountConnected();
     bool MountParked();
@@ -108,7 +113,10 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
         {
             // The filter offset calibration first: it would start the next filter's autofocus after this one ends.
             new("filter offset calibration", () => FilterOffsetController.IsCalculationRunning, () => { FilterOffsetController.RequestStop(); return Task.CompletedTask; }),
-            new("autofocus", AutofocusController.IsAutofocusRunning, AutofocusController.CancelAutofocusAsync),
+            new("autofocus", AutofocusController.IsAutofocusRunning, AutofocusController.CancelAutofocusAsync)
+            {
+                GuidingRestart = V3.Domains.AutofocusStarter.IsActive ? V3.Domains.AutofocusStarter.CleanUp : null
+            },
             new("flats", () => FlatWizardService.IsRunning, () => { FlatWizardService.Stop(); return Task.CompletedTask; }),
         };
 #if PINS
@@ -152,6 +160,8 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
     public bool GuiderConnected() => M.Guider?.GetInfo()?.Connected == true;
 
     public Task<bool> StopGuiding(CancellationToken token) => M.Guider.StopGuiding(token);
+
+    public Task DisconnectGuider() => M.Guider.Disconnect();
 
     public bool MountConnected() => M.Telescope?.GetInfo()?.Connected == true;
 

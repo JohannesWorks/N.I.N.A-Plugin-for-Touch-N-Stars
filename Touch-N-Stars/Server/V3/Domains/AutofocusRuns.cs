@@ -67,6 +67,26 @@ internal sealed class AutofocusRuns(TimeProvider time)
         get { lock (gate) return (run == null ? 0 : started, ended); }
     }
 
+    /// <summary>How many runs have begun so far.</summary>
+    public int Started
+    {
+        get { lock (gate) return started; }
+    }
+
+    /// <summary>The run that began after <paramref name="before"/> is over, whether its end was seen or not.</summary>
+    /// <returns>False if there was one and it did not succeed.</returns>
+    public bool Finish(int before, bool canceled)
+    {
+        lock (gate)
+        {
+            if (started == before) return true;
+            if (run == null) return last.Result == AutofocusResult.Succeeded;
+            if (canceled) End(AutofocusResult.Canceled, null);
+            else EndUnseen();
+            return false;
+        }
+    }
+
     /// <summary>What was seen of the last run, and of the current one.</summary>
     public AutofocusTopic Read()
     {
@@ -287,7 +307,7 @@ internal sealed class AutofocusRuns(TimeProvider time)
     private static string Shortened(string text) => text.Length <= 300 ? text : text[..300];
 
     /// <summary>One without a message, for an exception alone, has five parts.</summary>
-    private static bool IsRecord(string line) => line.Split('|', 6) is { Length: >= 5 } parts && ParseTime(parts[0]) != default;
+    internal static bool IsRecord(string line) => line.Split('|', 6) is { Length: >= 5 } parts && ParseTime(parts[0]) != default;
 
     private static DateTime ParseTime(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture,
         DateTimeStyles.AssumeLocal | DateTimeStyles.AdjustToUniversal, out DateTime at) ? at : default;

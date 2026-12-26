@@ -1,4 +1,4 @@
-// A simulated camera and focuser that speak ASCOM Alpaca, for tests against a running NINA or PINS. They fail on command, the
+// A simulated camera, focuser and dome that speak ASCOM Alpaca, for tests against a running NINA or PINS. They fail on command, the
 // camera cools, and its stars get wider out of focus: an autofocus succeeds, which it does not with the simulators of NINA and PINS.
 //
 //   node tools/alpaca-sim/server.mjs [--port 11111] [--host 127.0.0.1] [--no-discovery] [--interface 3]
@@ -13,6 +13,7 @@
 //   POST /sim/set      { "temperature": 5 }   also ambient, coolingRate (°C/s), coolerOn, connected and
 //                      coolerPower (stays until null). The temperature moves on from there, with coolingRate 0 it stays.
 //                      Focuser: position, temperature, bestPosition, and blurSteps, the distance at which stars are 1.4 times as wide
+//                      Dome: azimuth, open, and shutterSeconds, how long the roof takes
 //   POST /sim/fail     { "member": "ccdtemperature" }   "*" for all; optional:
 //                      times (1, or "always" until reset, 0 to end it), method ("GET" or "PUT"),
 //                      errorNumber (0x500) and errorMessage, hangMs, drop (true hangs up without an answer)

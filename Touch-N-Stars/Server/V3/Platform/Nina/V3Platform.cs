@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Equipment.MyFocuser;
+using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
@@ -33,6 +34,14 @@ internal static class V3Platform
 
     /// <summary>NINA has one camera only.</summary>
     public static ICameraMediator GuideCamera(Mediators nina) => null;
+
+    /// <summary>Only the focusers of PINS have these. False if it cannot be done.</summary>
+    public static bool SetReverse(IFocuserMediator focuser, bool reverse) => false;
+
+    public static bool SetMaxStep(IFocuserMediator focuser, int maxStep) => false;
+
+    /// <summary>Whether a device NINA lists can work on this computer.</summary>
+    public static bool CanUse(IDevice device) => true;
 
     /// <summary>What the application itself reports, apart from the dialogs.</summary>
     public static IEnumerable<ITopicSource> ApplicationSources(LiveState state, Action<string> logWarning) => [];

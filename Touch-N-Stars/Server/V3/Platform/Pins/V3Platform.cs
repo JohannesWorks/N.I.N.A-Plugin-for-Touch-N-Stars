@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Equipment.MyFocuser;
+using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
@@ -33,6 +35,27 @@ internal static class V3Platform
     public static PinsFocuserFields PinsFields(FocuserInfo info) => new(info.CanReverse, info.Reverse, info.CanSetMaxStep, info.MaxStep);
 
     public static ICameraMediator GuideCamera(Mediators nina) => nina.GuideCamera;
+
+    /// <summary>False if the focuser cannot do it, where PINS would do nothing.</summary>
+    public static bool SetReverse(IFocuserMediator focuser, bool reverse)
+    {
+        if (!focuser.GetInfo().CanReverse) return false;
+        focuser.SetReverse(reverse);
+        return true;
+    }
+
+    public static bool SetMaxStep(IFocuserMediator focuser, int maxStep)
+    {
+        if (!focuser.GetInfo().CanSetMaxStep) return false;
+        focuser.SetMaxStep(maxStep);
+        return true;
+    }
+
+    // MetaGuide needs user32.dll, SkyGuard a program that only exists for Windows, the Spike-a-Flat a Windows library
+    private static readonly string[] WindowsOnly = ["MetaGuideGuider", "SkyGuardGuider", "AllProSpikeAFlat"];
+
+    /// <summary>PINS lists the drivers of NINA that need Windows as well.</summary>
+    public static bool CanUse(IDevice device) => OperatingSystem.IsWindows() || !WindowsOnly.Contains(device.GetType().Name);
 
     /// <summary>What the application itself reports, apart from the dialogs.</summary>
     public static IEnumerable<ITopicSource> ApplicationSources(LiveState state, Action<string> logWarning) =>
