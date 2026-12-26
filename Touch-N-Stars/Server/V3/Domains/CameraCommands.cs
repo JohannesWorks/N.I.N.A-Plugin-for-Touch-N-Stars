@@ -44,6 +44,9 @@ internal sealed class CameraCommands(
     /// <summary>A ramp notices at once that it was canceled, unless the driver hangs.</summary>
     private static readonly TimeSpan RampEnds = TimeSpan.FromSeconds(5);
 
+    /// <summary>NINA changes the target in steps of this length, and never gets to the end of one that was cut off.</summary>
+    private const double RampStepSeconds = 15;
+
     /// <summary>A driver of INDI takes the binning first and reports it a moment later.</summary>
     private static readonly TimeSpan BinningTakes = TimeSpan.FromSeconds(3);
 
@@ -60,7 +63,10 @@ internal sealed class CameraCommands(
     private bool IsConnected => Info?.Connected == true;
 
     /// <summary>Whether NINA cools or warms at this moment, whoever has started it.</summary>
-    private bool IsTemperatureChanging => NinaViewModel.Value<bool>(camera, "TempChangeRunning");
+    private static bool IsTemperatureChanging(ICameraMediator camera) => NinaViewModel.Value<bool>(camera, "TempChangeRunning");
+
+    /// <summary>As long as asked for, or a little longer.</summary>
+    internal static TimeSpan RampTime(double minutes) => TimeSpan.FromSeconds(Math.Ceiling(minutes * 60 / RampStepSeconds) * RampStepSeconds);
 
     // Cooling and warming
 
@@ -75,7 +81,7 @@ internal sealed class CameraCommands(
         Func<TimeSpan, IProgress<ApplicationStatus>, CancellationToken, Task<bool>> ramp, string failure)
     {
         // NINA has minus one for "not set"
-        TimeSpan duration = TimeSpan.FromMinutes(minutes ?? Math.Max(0, NinaViewModel.Value<double>(camera, setting)));
+        TimeSpan duration = RampTime(minutes ?? Math.Max(0, NinaViewModel.Value<double>(camera, setting)));
         return jobs.Start(new JobPlan(type, [$"{topic}.temperature"], job => RampAsync(job, token => ramp(duration, Progress(job), token), failure))
         {
             Timeout = duration + CoolTimeout,
@@ -89,7 +95,7 @@ internal sealed class CameraCommands(
 
     private async Task<object> RampAsync(JobContext job, Func<CancellationToken, Task<bool>> ramp, string failure)
     {
-        if (!await EndRampAsync(job.Token).ConfigureAwait(false))
+        if (!await EndRampAsync(topic, camera, job.Token).ConfigureAwait(false))
         {
             throw new JobFailedException($"{topic}.busy", "Something else in NINA, such as a sequence, is changing the temperature");
         }
@@ -127,7 +133,7 @@ internal sealed class CameraCommands(
         return drivers.RunAsync(topic, async () =>
         {
             if (!IsConnected) return Devices.NotConnected(topic);
-            return await EndRampAsync(CancellationToken.None).ConfigureAwait(false)
+            return await EndRampAsync(topic, camera, CancellationToken.None).ConfigureAwait(false)
                 ? Devices.Done
                 : Jobs.Busy(topic, "Something else in NINA, such as a sequence, goes on changing the temperature");
         }, urgent: true);
@@ -135,9 +141,9 @@ internal sealed class CameraCommands(
 
     /// <summary>Ends one that was started here or with the buttons of NINA. Nobody can stop that of a sequence.</summary>
     /// <returns>Whether the temperature is left alone now.</returns>
-    private async Task<bool> EndRampAsync(CancellationToken token)
+    internal static async Task<bool> EndRampAsync(string topic, ICameraMediator camera, CancellationToken token)
     {
-        if (!IsTemperatureChanging) return true;
+        if (!IsTemperatureChanging(camera)) return true;
         if (Ramps.TryGetValue(topic, out CancellationTokenSource ours))
         {
             try
@@ -150,11 +156,11 @@ internal sealed class CameraCommands(
             }
         }
         NinaViewModel.Execute(camera, "CancelCoolCamCommand");
-        for (int looks = (int)(RampEnds / LookInterval); looks > 0 && IsTemperatureChanging; looks--)
+        for (int looks = (int)(RampEnds / LookInterval); looks > 0 && IsTemperatureChanging(camera); looks--)
         {
             await Task.Delay(LookInterval, token).ConfigureAwait(false);
         }
-        return !IsTemperatureChanging;
+        return !IsTemperatureChanging(camera);
     }
 
     // Settings

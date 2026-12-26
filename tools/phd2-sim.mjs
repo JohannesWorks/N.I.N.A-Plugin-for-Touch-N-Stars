@@ -27,14 +27,33 @@ function enter(next) {
   console.log(`state ${state}`);
 }
 
-function guide() {
+let pending = null;
+/** With `recalibrate` it calibrates for 5 s first. */
+function guide(params) {
+  clearTimeout(pending);
+  if (Array.isArray(params) ? params[1] : params?.recalibrate) {
+    enter('Calibrating');
+    emit('StartCalibration', { Mount: 'Simulator' });
+    pending = setTimeout(() => {
+      emit('CalibrationComplete', { Mount: 'Simulator' });
+      guide();
+    }, 5000);
+    return;
+  }
   enter('Guiding');
   emit('StartGuiding');
-  setTimeout(() => emit('SettleDone', { Status: 0, TotalFrames: 3, DroppedFrames: 0 }), 3000);
+  pending = setTimeout(() => {
+    pending = null;
+    emit('SettleDone', { Status: 0, TotalFrames: 3, DroppedFrames: 0 });
+  }, 3000);
 }
 
 function stop() {
   if (state === 'Stopped') return;
+  clearTimeout(pending);
+  // The original ends a start that is under way with an error
+  if (pending) emit('SettleDone', { Status: 1, Error: 'guiding stopped', TotalFrames: 1, DroppedFrames: 0 });
+  pending = null;
   if (state === 'Guiding' || state === 'LostLock') emit('GuidingStopped');
   enter('Stopped');
   emit('LoopingExposuresStopped');
@@ -65,7 +84,9 @@ const METHODS = {
   get_current_equipment: () => ({ camera: { name: 'Simulator', connected: true }, mount: { name: 'Simulator', connected: true } }),
   find_star: () => [640, 512],
   guide,
-  loop: () => enter('Looping'),
+  loop: () => {
+    enter('Looping');
+  },
   stop_capture: stop,
   set_paused: (params) => pause(Array.isArray(params) ? params[0] : params.paused),
   dither: () => {

@@ -78,6 +78,12 @@ internal sealed class ImageCommands
     /// <summary>Each waiting one holds the picture NINA shows.</summary>
     private const int MaximumThumbnailsInWork = 3;
 
+    /// <summary>For reading a file, which may be on a drive in the network that is gone.</summary>
+    private static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>Less than what a client waits for its answer.</summary>
+    private static readonly TimeSpan WaitForReading = TimeSpan.FromSeconds(8);
+
     /// <summary>The solvers have limits of their own; a blind solve comes on top.</summary>
     private static readonly TimeSpan SolveTimeout = TimeSpan.FromMinutes(15);
 
@@ -163,7 +169,7 @@ internal sealed class ImageCommands
 
     private async Task<CommandResult> ChangeAsync(string id, Func<SavedFile, CommandResult> change)
     {
-        await files.WaitAsync().ConfigureAwait(false);
+        if (!await files.WaitAsync(WaitForReading).ConfigureAwait(false)) return Jobs.Busy(Area, "The file of a picture is being read");
         try
         {
             return images.FindSaved(id) is { Path: not null } file ? change(file) : NotFound();
@@ -188,7 +194,11 @@ internal sealed class ImageCommands
         try
         {
             // It may have been renamed or deleted while others were rendered
-            data = await renderer.ReadFileAsync(images.FindSaved(id)?.Path ?? throw new FileNotFoundException()).ConfigureAwait(false);
+            data = await renderer.ReadFileAsync(images.FindSaved(id)?.Path ?? throw new FileNotFoundException()).WaitAsync(ReadLimit).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new RenderBusyException();
         }
         finally
         {

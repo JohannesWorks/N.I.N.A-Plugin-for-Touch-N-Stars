@@ -201,7 +201,7 @@ public class GuiderApiTests : IAsyncLifetime
         RigApi.AssertFailed(await api.Ended(id), "guider.notStopped", throws ? "socket closed" : "The guider does not stop, its state is Guiding");
     }
 
-    /// <summary>The guider is only stopped by the second attempt, that of the canceled start, which takes longer than usual.</summary>
+    /// <summary>The first attempt does nothing, the second one takes longer than usual. Either may be that of the canceled start.</summary>
     [Fact]
     public async Task A_stop_waits_for_the_end_of_the_start()
     {
@@ -210,7 +210,7 @@ public class GuiderApiTests : IAsyncLifetime
         stopping = async () =>
         {
             if (Interlocked.Increment(ref stops) == 1) return false;
-            await Task.Delay(7000);
+            await Task.Delay(4000);
             return await Stop();
         };
         string id = await api.StartJob("guider/start", Calibrate(true));

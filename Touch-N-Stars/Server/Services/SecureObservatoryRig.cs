@@ -48,7 +48,8 @@ internal interface ISecureObservatoryRig
 
     /// <summary>Connected, has a regulated cooler and the cooler is on.</summary>
     bool CameraCoolerOn();
-    bool CameraTemperatureRampRunning();
+    /// <summary>Ends cooling and warming, whoever has started it. False if something goes on with it.</summary>
+    Task<bool> EndCameraTemperatureRamp(CancellationToken token);
     Task<bool> WarmCamera(TimeSpan duration, CancellationToken token);
 
     bool GuiderConnected();
@@ -152,13 +153,9 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
 
     public bool CameraCoolerOn() => M.Camera?.GetInfo() is { Connected: true, CanSetTemperature: true, CoolerOn: true };
 
-#if PINS
-    // The camera view model's flag (a pins addition to ICameraMediator): CameraInfo.TempChangeRunning is never set.
-    public bool CameraTemperatureRampRunning() => M.Camera?.TempChangeRunning == true;
-#else
-    // NINA has no way to tell; WarmCamera then takes over the running ramp.
-    public bool CameraTemperatureRampRunning() => false;
-#endif
+    // Two ramps at once overwrite each other's target on NINA, and PINS refuses the second one.
+    public Task<bool> EndCameraTemperatureRamp(CancellationToken token) =>
+        V3.Domains.CameraCommands.EndRampAsync("camera", M.Camera, token);
 
     public Task<bool> WarmCamera(TimeSpan duration, CancellationToken token) =>
         M.Camera.WarmCamera(duration, new Progress<NINA.Core.Model.ApplicationStatus>(), token);

@@ -1,6 +1,11 @@
 # Touch 'N' Stars
 
 ## Unreleased
+- New contract `/api/v3`, camera: capture with saving, plate solving and a picture for the app, abort, cooling and warming over a time, settings, and the guide camera on PINS. A client's capture never ends the exposure of a sequence. Based on the ninaAPI v3 by Christian Palm (@christian-photo)
+- New contract `/api/v3`, images: list of the night, pictures and thumbnails in the size the app needs, renaming and deleting
+- New contract `/api/v3`, profile and application: read, switch, clone and remove profiles and set single values without losing one that N.I.N.A. has not saved yet, the horizon, plugins and the events of the night. API keys are never sent
+- New contract `/api/v3`, flat panel, flats and guider: every command is a job the app can follow and cancel, also after it was closed and opened again; canceling the start of guiding really stops PHD2
+- The shutdown at the end of the night also ends captures, cover movements, guiding starts and a slow warming that were started over `/api/v3`
 - The Advanced API can be reached through the plugin's port: `/api/nina/…` passes requests on to its `/v2/api/…`, `/ws/nina/socket` and `/ws/nina/tppa` its sockets, so an app needs only one address. When the Advanced API is not running they answer 503 at once
 - Manual slewing through the new `/ws/mount`, the same on N.I.N.A. and PINS: the server stops the mount when the press ends for any reason (released, connection lost, 2 s of silence, mount parked or disconnected, plugin stopped), also while the driver is still busy with the move, repeats a stop the driver did not take, never stops a slew, park or home that began afterwards, and refuses to move a mount that is parked or slewing. Any client may stop, which aborts every movement at once
 - fix(mount): PINS no longer crashes when the app is closed or loses its connection while the mount is steered by hand (`/ws/mount-control`)

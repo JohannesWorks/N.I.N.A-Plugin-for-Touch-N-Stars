@@ -32,7 +32,7 @@ public class ProfileApiTests : IAsyncLifetime
 
     private Task<(int Status, JsonNode Body)> Switch(Guid id) => api.Put("profile/active", new() { ["id"] = id.ToString() });
 
-    private async Task<JsonNode> Topic() => (await api.State())["topics"]!["profile"]!;
+    private async Task<JsonNode> Topic() => (await api.State())["topics"]!["profile"]!; // null at the start
 
     private static JsonNode? At(JsonNode? node, string path)
     {
@@ -345,7 +345,7 @@ public class ProfileApiTests : IAsyncLifetime
     public async Task A_switch_waits_until_the_last_change_is_saved(string method, string path, string body)
     {
         Guid travel = Profiles.Create("Travel").Id;
-        await RigApi.Until(async () => (await Topic())["id"] != null);
+        await RigApi.Until(async () => (await Topic())?["id"] != null);
         long switched = 0;
         Profiles.WhenCalled = name =>
         {
@@ -442,7 +442,7 @@ public class ProfileApiTests : IAsyncLifetime
     [Fact]
     public async Task The_topic_tells_every_change()
     {
-        await RigApi.Until(async () => (await Topic())["id"] != null);
+        await RigApi.Until(async () => (await Topic())?["id"] != null);
         ContractFixtures.AssertMatches("topics/profile.active.json", (await Topic()).ToJsonString());
         long revision = await Revision();
         Profiles.Active.TelescopeSettings.FocalLength = 777; // on the computer
@@ -470,15 +470,15 @@ public class ProfileApiTests : IAsyncLifetime
     [Fact]
     public async Task A_profile_that_cannot_be_read_is_an_error_of_the_topic()
     {
-        await RigApi.Until(async () => (await Topic())["id"] != null);
+        await RigApi.Until(async () => (await Topic())?["id"] != null);
         Profiles.WhenCalled = name =>
         {
             if (name == "get_ActiveProfile") throw new InvalidOperationException("driver gone");
         };
-        await RigApi.Until(async () => (await Topic())["error"] != null);
+        await RigApi.Until(async () => (await Topic())?["error"] != null);
         ContractFixtures.AssertMatches("topics/profile.error.json", (await Topic()).ToJsonString());
         Profiles.WhenCalled = _ => { };
-        await RigApi.Until(async () => (await Topic())["id"] != null);
+        await RigApi.Until(async () => (await Topic())?["id"] != null);
     }
 
     [Fact]
@@ -486,7 +486,7 @@ public class ProfileApiTests : IAsyncLifetime
     {
         Profile old = Profiles.Active;
         Profile travel = Profiles.Create("Travel");
-        await RigApi.Until(async () => (await Topic())["id"] != null);
+        await RigApi.Until(async () => (await Topic())?["id"] != null);
         FakeRig.OutsideOfTheUI(() => Profiles.Service.SelectProfile(Profiles.List[1]));
         await RigApi.Until(async () => (string)(await Topic())["name"]! == "Travel");
         // A poll may see the new profile just before NINA tells of it

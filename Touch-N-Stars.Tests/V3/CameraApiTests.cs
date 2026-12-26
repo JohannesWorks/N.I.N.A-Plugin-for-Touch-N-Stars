@@ -471,6 +471,27 @@ public sealed class CoolingApiTests : CameraApiTest
         Assert.False(Camera.Connection.TempChangeRunning);
     }
 
+    /// <summary>NINA changes the target every 15 s and would leave out the last step.</summary>
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0.2, 15)]
+    [InlineData(1, 60)]
+    [InlineData(1.2, 75)]
+    [InlineData(10, 600)]
+    public void A_ramp_ends_with_a_whole_step(double minutes, double seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), CameraCommands.RampTime(minutes));
+
+    /// <summary>The shutdown at the end of the night warms by itself.</summary>
+    [Fact]
+    public async Task The_shutdown_can_end_a_ramp()
+    {
+        string cooling = await Api.StartJob("camera/cool", Body("""{"temperature":-10,"minutes":60}"""));
+        await RigApi.Until(() => ramps.Count == 1);
+        Assert.True(await CameraCommands.EndRampAsync("camera", Camera.Mediator, default));
+        Assert.NotEqual("running", (string?)(await Api.Ended(cooling))["state"]);
+        Assert.Equal("cool canceled", ramps[^1]);
+    }
+
     [Fact]
     public async Task One_started_by_hand_is_ended_but_not_that_of_a_sequence()
     {

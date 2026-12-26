@@ -116,6 +116,8 @@ internal sealed class CaptureCommands(
     {
         // Also when the shutdown at the end of the night stops it
         using CancellationTokenRegistration stopped = token.Register(() => jobs.CancelTypes(captureJob));
+        // While it waited for the filter wheel the shutdown could not see it
+        others.ThrowIfBusy(topic, device);
         IImageData data = await ExposeAsync(options.Duration, options.Gain, job,
             sequence => nina.Imaging.CaptureImage(sequence, job.Token, Devices.Progress(nina), options.TargetName)).ConfigureAwait(false);
         return await FinishAsync(images.Pictures.AddCaptured(topic, data), options, job).ConfigureAwait(false);
@@ -161,7 +163,8 @@ internal sealed class CaptureCommands(
                 // NINA returns nothing when the camera was disconnected
                 taken = await exposure.ConfigureAwait(false) ?? throw new InvalidOperationException("The camera has not delivered a picture");
             }
-            catch
+            // NINA itself aborts a canceled one of the main camera. The one it shows then may already be that of a sequence
+            catch (Exception ex) when (topic != "camera" || ex is not OperationCanceledException)
             {
                 await EndFailedAsync(endsAt, duration).ConfigureAwait(false);
                 throw;
@@ -182,7 +185,10 @@ internal sealed class CaptureCommands(
         return Task.FromResult(Devices.Done);
     }, urgent: true);
 
-    /// <summary>NINA does not say whose exposure it shows.</summary>
+    /// <summary>
+    /// NINA does not say whose exposure it shows. Only to be asked when an exposure is new: what is left of a longer one
+    /// has the same length at some moment.
+    /// </summary>
     private static bool IsOurs(CameraInfo info, double duration) =>
         (info.ExposureEndTime - DateTime.Now - TimeSpan.FromSeconds(duration)).Duration() < Tolerance;
 
@@ -191,6 +197,7 @@ internal sealed class CaptureCommands(
     private async Task<DateTime?> FollowAsync(Task exposure, double duration, JobContext job)
     {
         DateTime? endsAt = null;
+        DateTime judged = default;
         string step = CaptureProgress.Waiting;
         job.Report(new CaptureProgress(step));
         try
@@ -198,7 +205,9 @@ internal sealed class CaptureCommands(
             while (await Task.WhenAny(exposure, Task.Delay(LookInterval)).ConfigureAwait(false) != exposure)
             {
                 CameraInfo info = camera.GetInfo();
-                if (step == CaptureProgress.Waiting && info.IsExposing && IsOurs(info, duration))
+                bool isNew = info.IsExposing && info.ExposureEndTime != judged;
+                if (isNew) judged = info.ExposureEndTime;
+                if (step == CaptureProgress.Waiting && isNew && IsOurs(info, duration))
                 {
                     isExposing = true;
                     endsAt = info.ExposureEndTime;

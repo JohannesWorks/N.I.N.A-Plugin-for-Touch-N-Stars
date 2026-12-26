@@ -530,13 +530,13 @@ public sealed class SecureObservatoryService
             return StepResult.Skip("The cooler is off.");
         }
 
-        if (rig.CameraTemperatureRampRunning())
+        if (!await rig.EndCameraTemperatureRamp(token))
         {
-            return StepResult.Fail("A cooling or warming ramp is already running; stop it on the camera page.");
+            return StepResult.Fail("Something keeps changing the temperature of the camera; stop it on the camera page.");
         }
 
         double minutes = Math.Clamp(options?.WarmMinutes ?? 10, 0, 60);
-        return await rig.WarmCamera(TimeSpan.FromMinutes(minutes), token)
+        return await rig.WarmCamera(V3.Domains.CameraCommands.RampTime(minutes), token)
             ? StepResult.Ok("Camera warmed up, cooler off.")
             : StepResult.Fail("Warming did not complete; the log has details.");
     }

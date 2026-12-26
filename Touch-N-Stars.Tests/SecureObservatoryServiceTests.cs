@@ -42,6 +42,7 @@ public class SecureObservatoryServiceTests
         public bool HasCover = true;
         public bool CoverClosed;
         public bool HasLight = true;
+        public bool RampGoesOn;
         public bool Light = true;
         public bool CanPark = true;
         public bool Tracking = true;
@@ -63,7 +64,12 @@ public class SecureObservatoryServiceTests
         public bool CameraExposing() => CameraOn && Exposing;
         public void AbortExposure() { Calls.Add("abort_exposure"); Exposing = false; }
         public bool CameraCoolerOn() => CameraOn && Cooling;
-        public bool CameraTemperatureRampRunning() => Ramp;
+        public Task<bool> EndCameraTemperatureRamp(CancellationToken token)
+        {
+            if (Ramp) Calls.Add("end ramp");
+            if (!RampGoesOn) Ramp = false;
+            return Task.FromResult(!Ramp);
+        }
         public Task<bool> WarmCamera(TimeSpan duration, CancellationToken token) { Calls.Add($"warm {duration.TotalMinutes}"); if (WarmResult) Cooling = false; return Task.FromResult(WarmResult); }
         public bool GuiderConnected() => GuiderOn;
         public Task<bool> StopGuiding(CancellationToken token) { Calls.Add("stop_guiding"); return Task.FromResult(true); }
@@ -293,9 +299,20 @@ public class SecureObservatoryServiceTests
     }
 
     [Fact]
-    public async Task CameraWithACoolerRampRunningIsNotWarmed()
+    public async Task ARunningCoolerRampIsEndedBeforeWarming()
     {
         var rig = new FakeRig { Ramp = true };
+
+        var status = await RunToEnd(Service(rig));
+
+        Assert.Equal(SecureStepState.Done, StepOf(status, SecureObservatoryService.WarmCamera).State);
+        Assert.Equal(["end ramp", "warm 10"], rig.Calls.Where(call => call.Contains("ramp") || call.StartsWith("warm")));
+    }
+
+    [Fact]
+    public async Task CameraWithACoolerRampThatGoesOnIsNotWarmed()
+    {
+        var rig = new FakeRig { Ramp = true, RampGoesOn = true };
 
         var status = await RunToEnd(Service(rig));
 

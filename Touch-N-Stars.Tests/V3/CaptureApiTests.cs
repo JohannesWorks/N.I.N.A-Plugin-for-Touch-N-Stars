@@ -309,6 +309,57 @@ public sealed class CaptureApiTests : CameraApiTest
         await Api.Ended(id);
     }
 
+    /// <summary>Nothing exposes yet, so the shutdown at the end of the night has not seen it.</summary>
+    [Fact]
+    public async Task One_that_waited_for_the_filter_wheel_does_not_begin_during_the_shutdown()
+    {
+        var turning = new TaskCompletionSource<NINA.Core.Model.Equipment.FilterInfo>();
+        Rig.FilterWheel.Command = (method, _) => method.Name == "ChangeFilter" ? turning.Task : null;
+        await Api.StartJob("filterwheel/change-filter", Body("""{"filter":1}"""));
+        string id = await Api.StartJob("camera/capture", Body(Everything));
+        Api.BusyReason = "The end-of-night shutdown is running";
+        turning.SetResult(Rig.FilterSettings.FilterWheelFilters[1]);
+        RigApi.AssertFailed(await Api.Ended(id), "camera.busy", "The end-of-night shutdown is running");
+        Assert.Empty(Exposure.Started);
+    }
+
+    /// <summary>What is left of a longer exposure is as long as the own one at some moment.</summary>
+    [Fact]
+    public async Task The_exposure_of_a_sequence_is_not_taken_for_the_own_one_while_it_ends()
+    {
+        Rig.Imaging.Capture = async (sequence, token, name) =>
+        {
+            Camera.Info.IsExposing = true;
+            // 3 seconds are the tolerance
+            Camera.Info.ExposureEndTime = DateTime.Now.AddSeconds(sequence.ExposureTime + 3.6);
+            return await Exposure.End.Task.WaitAsync(token) is { } data ? FakePicture.Exposure(data) : null;
+        };
+        string id = await Api.StartJob("camera/capture", Body(Everything));
+        await RigApi.Until(() => Camera.Info.IsExposing);
+        await Task.Delay(1500);
+        Assert.Equal("waiting", (string?)(await Api.Job(id))["progress"]!["step"]);
+        await Api.Send("DELETE", $"jobs/{id}");
+        Assert.Equal("canceled", (string?)(await Api.Ended(id))["state"]);
+        Assert.DoesNotContain("AbortExposure", Commands);
+    }
+
+    /// <summary>Even one of the same length that has begun at the same moment.</summary>
+    [Fact]
+    public async Task Canceling_never_aborts_what_NINA_shows()
+    {
+        Rig.Imaging.Capture = async (sequence, token, name) =>
+        {
+            Camera.Info.IsExposing = true;
+            Camera.Info.ExposureEndTime = DateTime.Now.AddSeconds(sequence.ExposureTime);
+            return await Exposure.End.Task.WaitAsync(token) is { } data ? FakePicture.Exposure(data) : null;
+        };
+        string id = await Api.StartJob("camera/capture", Body(Everything));
+        await WaitForStep(id, "exposing");
+        await Api.Send("DELETE", $"jobs/{id}");
+        Assert.Equal("canceled", (string?)(await Api.Ended(id))["state"]);
+        Assert.DoesNotContain("AbortExposure", Commands);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
