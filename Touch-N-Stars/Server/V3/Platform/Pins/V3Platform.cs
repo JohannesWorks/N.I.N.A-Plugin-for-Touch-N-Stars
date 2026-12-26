@@ -20,7 +20,11 @@ internal static class V3Platform
         ["nativeGuider"] = true,
         ["guideCamera"] = true,
         ["messages"] = true,
-        ["progress"] = true
+        ["progress"] = true,
+        // /api/nina and /ws/nina, /ws/mount, and whether a move there names its rate
+        ["ninaApi"] = true,
+        ["manualSlew"] = true,
+        ["manualSlewRate"] = false
     };
 
     public static bool? TempChangeRunning(ICameraMediator camera) => camera.TempChangeRunning;
@@ -63,6 +67,8 @@ internal static class V3Platform
         new MessagesSource(state, logWarning),
         new PollingSource("progress", ProgressTopic.Read, state, logWarning)
     ];
+
+    public static ISlewableMount CreateSlewableMount(Mediators nina) => new PinsMount(nina);
 
     public static IDialogHost CreateDialogHost(Action<string> logWarning) => new DialogHost(logWarning);
 }

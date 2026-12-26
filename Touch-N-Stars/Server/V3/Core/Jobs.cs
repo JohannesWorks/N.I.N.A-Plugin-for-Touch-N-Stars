@@ -62,6 +62,9 @@ internal sealed record JobPlan(string Type, IReadOnlyCollection<string> Uses, Fu
     /// </summary>
     public IReadOnlyCollection<string> WaitsFor { get; init; } = [];
 
+    /// <summary>The same for jobs of these types that were told to stop: this one follows instead of being refused.</summary>
+    public IReadOnlyCollection<string> WaitsForEnding { get; init; } = [];
+
     /// <summary>False if NINA has no way to stop the work.</summary>
     public bool CanCancel { get; init; } = true;
 
@@ -166,7 +169,8 @@ internal sealed class Jobs(LiveState state, Action<string> logWarning, TimeProvi
         Job[] others, awaited;
         lock (gate)
         {
-            awaited = atWork.Where(other => plan.WaitsFor.Contains(other.Plan.Type)).ToArray();
+            awaited = atWork.Where(other => plan.WaitsFor.Contains(other.Plan.Type)
+                || (other.Stop != Stop.No && plan.WaitsForEnding.Contains(other.Plan.Type))).ToArray();
             others = UsersOf(plan).Except(awaited).ToArray();
             if (others.FirstOrDefault(other => !plan.Replaces.Contains(other.Plan.Type)) is { } inTheWay) return Busy(plan, inTheWay);
             atWork.Add(job);

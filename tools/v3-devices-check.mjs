@@ -115,6 +115,8 @@ async function checkFocuser() {
   const stop = await post('focuser/stop');
   check('focuser: stop', stop.status === 200, text(stop));
   await expectEnd('focuser: the move is over', stopped, 'canceled');
+  // The position in the topic is as old as NINA's last poll
+  await sleep(2500);
   const [a, b] = [topic('focuser').Position, (await sleep(3000), topic('focuser').Position)];
   check('focuser: it stands', a === b, `${a} ${b}`);
   old(`equipment/focuser/move?position=${far}`).catch(() => {});
@@ -137,6 +139,13 @@ async function checkFilterWheel() {
   const target = filters.find(({ Id }) => Id !== selected?.Id);
   await expectEnd('filterwheel: change', await post('filterwheel/change-filter', { filter: target.Id }), 'succeeded', 90);
   check('filterwheel: topic has the filter', await until(() => topic('filterwheel').SelectedFilter?.Id === target.Id, 5), topic('filterwheel').SelectedFilter?.Name);
+  const others = filters.filter(({ Id }) => Id !== target.Id).slice(0, 2);
+  const first = await post('filterwheel/change-filter', { filter: others[0].Id });
+  await sleep(200);
+  const second = await post('filterwheel/change-filter', { filter: others.at(-1).Id });
+  check('filterwheel: the first of two quick choices', /^(canceled|succeeded)$/.test(await ending(first, 90)), await ending(first));
+  await expectEnd('filterwheel: the second of two quick choices', second, 'succeeded', 90);
+  check('filterwheel: the last choice counts', await until(() => topic('filterwheel').SelectedFilter?.Id === others.at(-1).Id, 5), topic('filterwheel').SelectedFilter?.Name);
   expectRefusal('filterwheel: unknown filter', await post('filterwheel/change-filter', { filter: 999 }), 'filterwheel.noSuchFilter');
   const added = await post('filterwheel/add-filter');
   check('filterwheel: add', added.status === 200 && (await until(() => topic('filterwheel').AvailableFilters.length === filters.length + 1, 5)), text(added));
@@ -246,6 +255,16 @@ async function checkRoof() {
     const closed = await until(() => shutter() === 'ShutterClosed', 5);
     check(`roof: close ${wait} ms after ${name}`, two === 'succeeded' && closed, `${name} ${one}, close ${two}, ${shutter()}`);
     if (!closed) await expectEnd('roof: close again', await post('dome/close'), 'succeeded', 120);
+  }
+  for (const wait of [0, 500]) {
+    await expectEnd('roof: open before a stop', await post('dome/open'), 'succeeded', 120);
+    const stopped = await post('dome/close');
+    await sleep(2000);
+    const stop = await post('dome/stop');
+    await sleep(wait);
+    const close = await post('dome/close');
+    const [one, two] = [await ending(stopped, 120), await ending(close, 120)];
+    check(`roof: close ${wait} ms after a stop`, stop.status === 200 && two === 'succeeded' && (await until(() => shutter() === 'ShutterClosed', 5)), `first ${one}, second ${two}, ${shutter()}`);
   }
   const open = await post('dome/open');
   await sleep(1500);

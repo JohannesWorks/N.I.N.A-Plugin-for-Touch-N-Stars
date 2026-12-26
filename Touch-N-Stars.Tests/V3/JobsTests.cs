@@ -66,6 +66,7 @@ public sealed class JobsTests : IDisposable
         Work park = new() { Deaf = true }, closing = new();
         string parkId = Start(Plan("dome.park", park, "dome"));
         string closeId = Start(Plan("dome.close", closing, "dome.shutter") with { WaitsFor = ["dome.park"], Timeout = TimeSpan.FromHours(1) });
+        await park.Began.Task.WaitAsync(TimeSpan.FromSeconds(5));
         jobs.CancelTypes("dome.park");
         await AdvanceUntil(Jobs.CancelGrace, () => Info(parkId).State == JobInfo.Canceled);
         Assert.False(closing.Began.Task.IsCompleted);

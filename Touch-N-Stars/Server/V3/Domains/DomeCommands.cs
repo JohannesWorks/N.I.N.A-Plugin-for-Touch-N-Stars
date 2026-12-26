@@ -85,6 +85,8 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
         {
             Timeout = Timeout,
             Replaces = replaces,
+            // Whoever closes the roof right after a stop must not be told that it is closing already
+            WaitsForEnding = [type],
             RefuseCancel = () => Refuse(DomeIntent.Cancel)
         };
 

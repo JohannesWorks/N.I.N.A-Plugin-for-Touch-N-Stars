@@ -382,6 +382,27 @@ public sealed class DomeSwitchApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Closing_right_after_a_stop_follows_the_one_that_is_still_ending()
+    {
+        var end = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<System.Reflection.MethodInfo, object?[]?, object?>? usual = Rig.Dome.Command;
+        // Does not listen while it is being canceled
+        Rig.Dome.Command = (method, args) => method.Name == "CloseShutter" ? end.Task : usual!(method, args);
+        string first = await api.StartJob("dome/close");
+        await Task.Delay(300);
+        RigApi.AssertError(await api.Post("dome/close"), 409, "dome.busy");
+        Assert.Equal(200, (await api.Post("dome/stop")).Status);
+        string second = await api.StartJob("dome/close");
+        await Task.Delay(300);
+        Assert.Equal("running", await StateOf(second));
+        Rig.Dome.Command = usual;
+        end.SetResult(false);
+        Assert.Equal("canceled", (string?)(await api.Ended(first))["state"]);
+        RigApi.AssertSucceeded(await api.Ended(second));
+        Assert.Equal(1, Calls.Count(call => call == "CloseShutter"));
+    }
+
+    [Fact]
     public async Task A_stop_also_ends_a_closing_that_still_waits()
     {
         TaskCompletionSource look = EndsMovesLate("Park", () => Task.FromResult(false));

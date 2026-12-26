@@ -107,7 +107,7 @@ internal static class V3Http
         return SendError(context, 500, "server.unexpected", exception.Message);
     }
 
-    private static Task SendError(IHttpContext context, int status, string code, string message)
+    public static Task SendError(IHttpContext context, int status, string code, string message)
     {
         // EmbedIO does not count a request that ended with an exception as handled and would hand it on, after this
         // answer, to the next module: the old "/api" or the event socket.
