@@ -9,8 +9,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
-using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading;
@@ -18,6 +16,8 @@ using System.Threading.Tasks;
 using TouchNStars.Server.Infrastructure;
 using TouchNStars.Server.Models;
 using TouchNStars.Server.Services;
+using TouchNStars.Server.V3.Core;
+using TouchNStars.Server.V3.Domains;
 using TouchNStars.Utility;
 
 namespace TouchNStars.Server.Controllers;
@@ -256,7 +256,7 @@ public partial class FilterOffsetController : WebApiController
             }
             catch (Exception ex)
             {
-                // Includes the TaskCanceledException HttpClient raises on its own timeout — that is
+                // Includes the TimeoutException of an autofocus that never ends — that is
                 // a failure, not a user cancellation, and must not be reported as one.
                 Logger.Error($"FilterOffset: calculation failed: {ex}");
                 lock (_stateLock)
@@ -592,9 +592,6 @@ public partial class FilterOffsetController : WebApiController
         foreach (var f in selectedFilters)
             calculatedPositions[(int)f.Position] = new List<(int Loop, int Position)>();
 
-        var apiUrl = await CoreUtility.GetApiUrl();
-        using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-
         // 3. Run loops × filters. The status field tracks the counter rather than being the counter,
         // so it never reports loops + 1 after the last iteration increments past the bound.
         for (int loop = 1; loop <= loops; loop++)
@@ -620,8 +617,8 @@ public partial class FilterOffsetController : WebApiController
                 // SetAutofocusFilter from switching the wheel away from the target. That was aimed at
                 // the wrong mechanism: SetAutofocusFilter returns immediately while this flag is false,
                 // and the wheel actually moved because of the previous run's teardown restoring its
-                // imaging filter — which is what WaitForHocusFocusCleanupAsync and the wrong-filter
-                // check in MeasureFilterFocusPositionAsync handle. Clearing it only served to destroy
+                // imaging filter — which is why every measurement waits until its run has cleaned up,
+                // see MeasureFilterFocusPositionAsync. Clearing it only served to destroy
                 // the user's AutoFocus filter selection on any run that never reached Accept.
                 profile.FocuserSettings.UseFilterWheelOffsets = false;
 
@@ -632,7 +629,7 @@ public partial class FilterOffsetController : WebApiController
                 try
                 {
                     (position, failure, attempts, firstFailure) =
-                        await MeasureFilterFocusPositionAsync(filter, apiUrl, client, token);
+                        await MeasureFilterFocusPositionAsync(filter, token);
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException && token.IsCancellationRequested))
                 {
@@ -731,23 +728,8 @@ public partial class FilterOffsetController : WebApiController
         }
     }
 
-    // Runs AF for one filter and returns its settled focuser position, guaranteeing the wheel was
-    // actually on the requested filter for the whole run — not just at the moment ChangeFilter was
-    // first called.
-    //
-    // The race this guards against: DataContainer.afRun (mirroring HocusFocus's "AF completed" broadcast)
-    // clears BEFORE HocusFocus's own post-run cleanup restores the filter that was active when THAT run
-    // started. Reacting to that early signal and switching to the next filter lets the still-in-flight
-    // cleanup silently move the wheel back afterward — right as the next AF trigger fires. That gets
-    // rejected ("Another AutoFocus is already in progress"), and once the retry succeeds, the wheel is
-    // sitting on the reverted (wrong) filter.
-    //
-    // The primary fix is WaitForHocusFocusCleanupAsync below: it doesn't let this method return — and so
-    // doesn't let the caller switch to the next filter — until HocusFocus's OWN in-progress guard
-    // (HocusFocusVM.AutoFocusInProgress) has cleared, which only happens after that filter-restore cleanup
-    // has actually finished. Re-asserting ChangeFilter before every trigger attempt (including retries),
-    // and verifying the actually-mounted filter right after completion, are kept as defense in depth for
-    // anything else (a manual AF from another client, etc.) that might still move the wheel mid-run.
+    private static readonly TimeSpan LongestAutofocus = TimeSpan.FromMinutes(20);
+
     /// <summary>
     /// Runs AF for one filter and returns the focus position it found, or a null position with the
     /// reason when no trustworthy measurement could be taken after <c>maxAttempts</c> tries.
@@ -760,7 +742,7 @@ public partial class FilterOffsetController : WebApiController
     /// The attempt count and the first attempt's failure travel back too, so a measurement the retry
     /// rescued can be shown as what it was rather than as a clean first-try result.
     /// </summary>
-    private static async Task<(int? Position, string Failure, int Attempts, string FirstFailure)> MeasureFilterFocusPositionAsync(FilterInfo filter, string apiUrl, HttpClient client, CancellationToken token)
+    internal static async Task<(int? Position, string Failure, int Attempts, string FirstFailure)> MeasureFilterFocusPositionAsync(FilterInfo filter, CancellationToken token)
     {
         // One retry, not more: every attempt is a full AutoFocus run — minutes of exposures — and a
         // filter that fails twice in a row is not usually going to succeed on a third try. Dropping the
@@ -776,80 +758,16 @@ public partial class FilterOffsetController : WebApiController
         {
             token.ThrowIfCancellationRequested();
 
-            // Snapshot before the run starts: HocusFocus only advances LastReport from its Completed
-            // handler, which does not fire for a failed run, so comparing the two is what tells a real
-            // measurement apart from a failure. Taken before StartAutofocusWithRetryAsync so a run that
-            // finishes unusually fast cannot slip in between.
-            bool reportReadable = TryGetHocusFocusLastReport(out var reportBeforeRun);
+            // ChangeFilter would turn the wheel under a run someone else started
+            await WaitForForeignAutofocusAsync(token);
+            await TouchNStars.Mediators.FilterWheel.ChangeFilter(filter, token);
 
-            await StartAutofocusWithRetryAsync(apiUrl, client, filter, token);
+            var (position, failure) = await FocusAsync(token);
 
-            // Wait until the AF file watcher (BackgroundWorker) signals completion
-            try
-            {
-                await WaitForAutofocusAsync(token);
-            }
-            catch (Exception ex) when (ex is OperationCanceledException || ex is TimeoutException)
-            {
-                // stopping the calibration, or giving up on the run, left the AutoFocus running on its own
-                await CancelAutofocusAsync(apiUrl, client);
-                throw;
-            }
-
-            string failure = null;
-            int? position = null;
-
-            if (DataContainer.afError)
-            {
-                failure = string.IsNullOrWhiteSpace(DataContainer.afErrorText)
-                    ? "AutoFocus reported an error"
-                    : DataContainer.afErrorText;
-            }
-
-            // The just-completed run's own filter-restore cleanup hasn't fired yet at this point (it only
-            // runs after the completion signal we just waited on), so the wheel still reflects whatever
-            // filter the run actually measured through.
+            // The run has cleaned up by now, so the wheel is back on the filter it started with
             var actualFilter = TouchNStars.Mediators.FilterWheel.GetInfo()?.SelectedFilter;
             if (failure == null && actualFilter != null && actualFilter.Position != filter.Position)
-                failure = $"AutoFocus measured through filter '{actualFilter.Name}' instead (race with the previous run's cleanup)";
-
-            if (failure == null)
-            {
-                if (reportReadable)
-                {
-                    // The report is the authoritative answer, and reading it removes a race that silently
-                    // corrupted results: the AF report file appears — which is what WaitForAutofocusAsync
-                    // waits on — a fraction of a second BEFORE PerformPostAutoFocusActions restores the
-                    // focuser, so asking the focuser where it is at this moment can return wherever a
-                    // failed blind search happened to stop. CalculatedFocusPoint is also the fitted
-                    // minimum rather than the position the focuser was quantised to, so it carries the
-                    // precision AF actually achieved.
-                    TryGetHocusFocusLastReport(out var reportAfterRun);
-                    double focus = reportAfterRun?.CalculatedFocusPoint?.Position ?? double.NaN;
-
-                    if (reportAfterRun == null || ReferenceEquals(reportAfterRun, reportBeforeRun))
-                        failure = "AutoFocus produced no new report — the run did not complete successfully";
-                    else if (double.IsNaN(focus) || double.IsInfinity(focus))
-                        // A fit that produced no finite minimum. Casting that to int yields 0 or
-                        // int.MinValue with no complaint, and a bogus 0 here would drag every other
-                        // filter's offset with it — the whole point of this method is to not do that.
-                        failure = $"AutoFocus reported a non-finite focus position ({focus})";
-                    else
-                        position = (int)Math.Round(focus, MidpointRounding.AwayFromZero);
-                }
-                else
-                {
-                    // No HocusFocus (or its shape changed): fall back to asking the focuser directly, as
-                    // before. NINA's built-in AutoFocus does not restore the position on failure, and its
-                    // failures are caught by the DataContainer.afError check above.
-                    position = await GetFocuserPositionAsync(apiUrl, client, token);
-                }
-            }
-
-            // Don't return — and so don't let the caller switch to the next filter — until HocusFocus has
-            // actually finished tearing this run down (filter restored, guard released). This is what
-            // prevents the filter race from happening in the first place, rather than just detecting it.
-            await WaitForHocusFocusCleanupAsync(token);
+                failure = $"The filter wheel is at '{actualFilter.Name}' instead";
 
             if (failure == null) return (position, null, attempt, firstFailure);
 
@@ -865,34 +783,56 @@ public partial class FilterOffsetController : WebApiController
 
             Logger.Warning($"FilterOffset: AutoFocus for filter '{filter.Name}' did not produce a usable measurement " +
                            $"({failure}) — re-measuring (attempt {attempt}/{maxAttempts})");
-            await TouchNStars.Mediators.FilterWheel.ChangeFilter(filter, token);
         }
     }
 
-    // Reads HocusFocus's last AutoFocus report (HocusFocusVM.Current.LastReport). It is assigned only in
-    // AutoFocusEngine_Completed, which fires on success only — a run that ends in "Too many failed points"
-    // leaves the previous report in place, which is what makes this usable as a success signal.
-    //
-    // Returns false when HocusFocus isn't loaded or the property can't be read, so callers can fall back
-    // rather than treat an unavailable report as a failed AutoFocus. A true with a null report is normal:
-    // no AF has completed since NINA started.
-    private static bool TryGetHocusFocusLastReport(out AutoFocusReport report)
+    /// <summary>One AutoFocus, until NINA has cleaned up after it.</summary>
+    /// <returns>
+    /// The fitted minimum of the report, not where the focuser stands: a failed run moves it back to where it started,
+    /// which would look like a result.
+    /// </returns>
+    private static async Task<(int? Position, string Failure)> FocusAsync(CancellationToken token)
     {
-        report = null;
+        AutofocusStarter starter = AutofocusStarter.Latest ?? throw new InvalidOperationException("The plugin server is not ready");
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(LongestAutofocus);
         try
         {
-            var hocusFocusVMType = Type.GetType("NINA.Joko.Plugins.HocusFocus.AutoFocus.HocusFocusVM, NINA.Joko.Plugins.HocusFocus");
-            var currentVM = hocusFocusVMType?.GetProperty("Current", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-            var property = currentVM?.GetType().GetProperty("LastReport");
-            if (property == null) return false;
+            AutoFocusReport report = await WithCleanUp(starter.RunAsync("filterOffsets", limit.Token), limit.Token);
+            if (report == null)
+                return (null, DataContainer.afError && !string.IsNullOrWhiteSpace(DataContainer.afErrorText)
+                    ? DataContainer.afErrorText
+                    : "AutoFocus did not complete successfully");
 
-            report = property.GetValue(currentVM) as AutoFocusReport;
-            return true;
+            // A fit without a finite minimum would be cast to 0 or int.MinValue with no complaint
+            double focus = report.CalculatedFocusPoint?.Position ?? double.NaN;
+            return double.IsFinite(focus)
+                ? ((int)Math.Round(focus, MidpointRounding.AwayFromZero), null)
+                : (null, $"AutoFocus reported a non-finite focus position ({focus})");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
         {
-            Logger.Warning($"FilterOffset: could not read HocusFocus LastReport via reflection: {ex.Message}");
-            return false;
+            token.ThrowIfCancellationRequested();
+            if (limit.IsCancellationRequested) throw new TimeoutException($"AutoFocus did not complete within {LongestAutofocus.TotalMinutes:0} minutes");
+            return (null, ex is TimeoutException ? ex.Message : "AutoFocus was canceled");
+        }
+        catch (JobFailedException ex)
+        {
+            // Somebody takes a picture right now
+            return (null, ex.Message);
+        }
+    }
+
+    /// <summary>After a cancellation NINA gets the time to clean up, but one that never ends must not hold the calibration.</summary>
+    private static async Task<AutoFocusReport> WithCleanUp(Task<AutoFocusReport> run, CancellationToken token)
+    {
+        try
+        {
+            return await run.WaitAsync(token);
+        }
+        catch (OperationCanceledException) when (!run.IsCompleted)
+        {
+            return await run.WaitAsync(AutofocusStarter.CleanUp);
         }
     }
 
@@ -921,286 +861,15 @@ public partial class FilterOffsetController : WebApiController
         }
     }
 
-    private static async Task WaitForHocusFocusCleanupAsync(CancellationToken token)
+    /// <summary>Waits for an AutoFocus somebody started in NINA. Its cleanup alone can take minutes.</summary>
+    private static async Task WaitForForeignAutofocusAsync(CancellationToken token)
     {
-        // PerformPostAutoFocusActions' individual steps (filter restore, temp-comp restore, guiding
-        // restart) each allow up to 1 minute, so give this generous headroom before giving up.
-        var deadline = DateTime.UtcNow.AddSeconds(90);
-        while (DateTime.UtcNow < deadline)
+        var deadline = DateTime.UtcNow + AutofocusStarter.CleanUp;
+        while (AutofocusStarter.IsActive || IsHocusFocusAutoFocusInProgress() == true)
         {
-            token.ThrowIfCancellationRequested();
-
-            if (IsHocusFocusAutoFocusInProgress() != true) return; // false (torn down) or null (unavailable) — either way, don't block
-
-            await Task.Delay(250, token);
-        }
-
-        Logger.Warning("FilterOffset: HocusFocus AutoFocus cleanup did not clear within 90s — proceeding anyway");
-    }
-
-    private static async Task StartAutofocusWithRetryAsync(string apiUrl, HttpClient client, FilterInfo filter, CancellationToken token)
-    {
-        // The previous run's post-AF cleanup steps each time out after 1 minute (filter restore,
-        // temp-comp restore, guiding restart), so allow up to 3 minutes of re-triggering before
-        // giving up with a clear error instead of hanging.
-        var deadline = DateTime.UtcNow.AddMinutes(3);
-
-        // what afRun goes back to when no AutoFocus could be started
-        bool wasRunning;
-        lock (DataContainer.lockObj)
-        {
-            wasRunning = DataContainer.afRun;
-        }
-
-        // an attempt of this call that ninaAPI started: its run may still be going (a later "already running" is
-        // then most likely that run), and a stop has to cancel it
-        bool accepted = false;
-
-        // the first ChangeFilter would turn the wheel under a run someone else started
-        await WaitForRunningAutofocusAsync(deadline, TimeSpan.Zero, token);
-
-        for (var attempt = 1; ; attempt++)
-        {
-            // from sending the request until its answer is read, ninaAPI may have started a run
-            bool unanswered = false;
-            try
-            {
-                token.ThrowIfCancellationRequested();
-
-                // Re-assert the target filter right before every trigger attempt, including retries — a
-                // previous run's delayed cleanup can revert the wheel between attempts (see
-                // MeasureFilterFocusPositionAsync), and this is the last write before AF captures "current
-                // filter" as the run's imaging filter.
-                await TouchNStars.Mediators.FilterWheel.ChangeFilter(filter, token);
-
-                // Reset AF tracking state and start AF (ninaAPI call is async: returns "started" immediately)
-                lock (DataContainer.lockObj)
-                {
-                    DataContainer.afRun = true;
-                    DataContainer.afError = false;
-                    DataContainer.afErrorText = string.Empty;
-                    DataContainer.newAfGraph = false;
-                    DataContainer.afStartConfirmed = false;
-                    DataContainer.RequestAutofocus("filterOffsets");
-                }
-
-                unanswered = true;
-                string refusal;
-                using (var response = await client.GetAsync($"{apiUrl}/equipment/focuser/auto-focus", token))
-                {
-                    refusal = await AutofocusRefusalAsync(response, token);
-                }
-
-                unanswered = false;
-
-                if (refusal == null)
-                {
-                    accepted = true;
-                    if (await WaitForAutofocusStartAsync(token)) return;
-                }
-                else
-                {
-                    // afRun goes back to what it was, else the app shows an AutoFocus running that ninaAPI refused
-                    if (!accepted)
-                        RestoreAfRun(wasRunning);
-
-                    // a refusal other than the previous run still going (no focuser connected) does not go away by
-                    // retrying for 3 minutes
-                    if (!refusal.Contains(AutofocusAlreadyRunning, StringComparison.OrdinalIgnoreCase))
-                        throw new Exception($"AutoFocus could not be started for filter '{filter.Name}': {refusal}");
-                }
-
-                if (DateTime.UtcNow >= deadline)
-                {
-                    // a run of this call that never confirmed its start is not left behind
-                    if (accepted)
-                        await CancelAutofocusAsync(apiUrl, client);
-                    else
-                        RestoreAfRun(wasRunning);
-
-                    throw new Exception($"AutoFocus did not start for filter '{filter.Name}' after {attempt} attempts — a previous AutoFocus run may be stuck (see NINA log)");
-                }
-
-                Logger.Warning($"FilterOffset: AutoFocus for filter '{filter.Name}' did not start (attempt {attempt}, {refusal ?? "no start broadcast"}, previous run likely still finishing) — retrying");
-                if (refusal == null)
-                {
-                    await Task.Delay(5000, token);
-                }
-                else
-                {
-                    // a refusal is answered at once, without the 20 s wait for the start broadcast
-                    await WaitForRunningAutofocusAsync(deadline, TimeSpan.FromSeconds(5), token);
-                }
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                // stopped: a run ninaAPI may have started for this call is cancelled; one it refused for is not ours
-                if (accepted || unanswered)
-                    await CancelAutofocusAsync(apiUrl, client);
-                else
-                    RestoreAfRun(wasRunning);
-
-                throw;
-            }
-        }
-    }
-
-    private static void RestoreAfRun(bool value)
-    {
-        lock (DataContainer.lockObj)
-        {
-            DataContainer.afRun = value;
-            DataContainer.RequestAutofocus(null);
-        }
-    }
-
-    /// <summary>
-    /// Before an attempt, and after ninaAPI refused because an AutoFocus is still running: waits
-    /// <paramref name="delay"/> and then until HocusFocus' own guard is released, so the attempt's ChangeFilter does
-    /// not turn the wheel under a run someone else started (every 5 s for up to 3 minutes). Without HocusFocus only
-    /// the delay.
-    /// </summary>
-    private static async Task WaitForRunningAutofocusAsync(DateTime deadline, TimeSpan delay, CancellationToken token)
-    {
-        await Task.Delay(delay, token);
-        while (DateTime.UtcNow < deadline && IsHocusFocusAutoFocusInProgress() == true)
-        {
+            if (DateTime.UtcNow >= deadline) throw new TimeoutException("Another AutoFocus is still running");
             await Task.Delay(1000, token);
         }
-    }
-
-    // ninaAPI's answer while its previous AutoFocus run is still going (Focuser.cs)
-    private const string AutofocusAlreadyRunning = "already running";
-
-    /// <summary>
-    /// ninaAPI's error when it refused to start the AutoFocus, null when it started it or the answer is not ninaAPI's or
-    /// cannot be read (then the start broadcast decides, as before). ninaAPI always answers HTTP 200; its status is in the body.
-    /// </summary>
-    private static async Task<string> AutofocusRefusalAsync(HttpResponseMessage response, CancellationToken token)
-    {
-        ApiResponse body;
-        try
-        {
-            body = await response.Content.ReadFromJsonAsync<ApiResponse>(token);
-        }
-        catch (Exception) when (!token.IsCancellationRequested)
-        {
-            return null;
-        }
-
-        if (body == null || body.Success)
-            return null;
-
-        return string.IsNullOrWhiteSpace(body.Error) ? $"refused ({body.StatusCode})" : body.Error;
-    }
-
-    /// <summary>Asks ninaAPI to cancel its AutoFocus run; also after the calibration's own token was cancelled.</summary>
-    private static async Task CancelAutofocusAsync(string apiUrl, HttpClient client)
-    {
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            using var response = await client.GetAsync($"{apiUrl}/equipment/focuser/auto-focus?cancel=true", timeout.Token);
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning($"FilterOffset: could not cancel the AutoFocus run: {ex.Message}");
-        }
-
-        lock (DataContainer.lockObj)
-        {
-            DataContainer.afRun = false;
-        }
-    }
-
-    private static async Task<bool> WaitForAutofocusStartAsync(CancellationToken token)
-    {
-        // AutoFocusRunStarting is broadcast right after the AF run claims its in-progress guard,
-        // well before any exposures, so a healthy start confirms within a few seconds.
-        var deadline = DateTime.UtcNow.AddSeconds(20);
-        while (DateTime.UtcNow < deadline)
-        {
-            token.ThrowIfCancellationRequested();
-
-            lock (DataContainer.lockObj)
-            {
-                if (DataContainer.afStartConfirmed) return true;
-            }
-
-            await Task.Delay(500, token);
-        }
-        return false;
-    }
-
-    private static async Task WaitForAutofocusAsync(CancellationToken token)
-    {
-        // Give NINA a moment to write its AF file / log before we start polling
-        await Task.Delay(2000, token);
-
-        var deadline = DateTime.UtcNow.AddMinutes(20);
-        while (DateTime.UtcNow < deadline)
-        {
-            token.ThrowIfCancellationRequested();
-
-            bool stillRunning;
-            lock (DataContainer.lockObj)
-                stillRunning = DataContainer.afRun;
-
-            if (!stillRunning) return;
-
-            await Task.Delay(1000, token);
-        }
-
-        throw new TimeoutException("AutoFocus did not complete within 20 minutes");
-    }
-
-    // Never returns a sentinel on failure. A position of 0 is indistinguishable from a real reading,
-    // and every offset in the result is a difference against these numbers — one unreadable position
-    // silently turns the whole calibration into garbage (a failed read for the base filter alone
-    // would push every other filter's offset up to a near-absolute focuser position). Failing the
-    // run instead costs the user a repeat, which is the cheaper of the two outcomes by far.
-    private static async Task<int> GetFocuserPositionAsync(string apiUrl, HttpClient client, CancellationToken token)
-    {
-        const int maxAttempts = 3;
-        string lastError = "unknown error";
-
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            token.ThrowIfCancellationRequested();
-
-            try
-            {
-                var resp = await client.GetAsync($"{apiUrl}/equipment/focuser/info", token);
-                if (resp.IsSuccessStatusCode)
-                {
-                    var json = await resp.Content.ReadAsStringAsync(token);
-                    using var doc = JsonDocument.Parse(json);
-
-                    if (doc.RootElement.TryGetProperty("Response", out var response) &&
-                        response.TryGetProperty("Position", out var pos))
-                        return pos.GetInt32();
-
-                    lastError = "response contained no focuser position";
-                }
-                else
-                {
-                    lastError = $"HTTP {(int)resp.StatusCode}";
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex.Message;
-            }
-
-            Logger.Warning($"FilterOffset: could not read focuser position ({lastError}) — attempt {attempt}/{maxAttempts}");
-            if (attempt < maxAttempts) await Task.Delay(1000, token);
-        }
-
-        throw new Exception($"Could not read the focuser position after {maxAttempts} attempts: {lastError}");
     }
 
     // Smallest deviation-from-median (in focuser steps) that may ever be treated as an outlier.

@@ -26,8 +26,25 @@ namespace TouchNStars.Server.V3.Domains;
 /// Runs an autofocus the way NINA's own button does: with the factory of NINA, which knows whether Hocus Focus has taken
 /// over, in a window that closes afterwards, and with a point in the image history. Taken from the ninaAPI by Christian Palm.
 /// </summary>
-internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source, CameraBlock camera)
+internal sealed class AutofocusStarter
 {
+    private readonly Mediators nina;
+    private readonly AutofocusSource source;
+    private readonly CameraBlock camera;
+
+    public AutofocusStarter(Mediators nina, AutofocusSource source, CameraBlock camera)
+    {
+        this.nina = nina;
+        this.source = source;
+        this.camera = camera;
+        Volatile.Write(ref latest, this);
+    }
+
+    private static AutofocusStarter latest;
+
+    /// <summary>That of the running server, for the jobs outside of v3 that focus; null before its first start.</summary>
+    public static AutofocusStarter Latest => Volatile.Read(ref latest);
+
     private static readonly TimeSpan WindowStays = TimeSpan.FromSeconds(10);
 
     /// <summary>After the end NINA moves the focuser back, restores the filter and gives guiding a minute to start again.</summary>
@@ -61,14 +78,22 @@ internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source, C
     public CommandResult CheckCamera() => camera.Check();
 
     /// <summary>False if it ended without a result.</summary>
-    public async Task<bool> RunAsync(JobContext job)
+    public async Task<bool> RunAsync(JobContext job) => await RunAsync("app", job.Token).ConfigureAwait(false) != null;
+
+    /// <summary>
+    /// Returns once NINA has cleaned up: the focuser is back, the filter restored. Also stopped by <see cref="CancelCurrent"/>,
+    /// which then throws although <paramref name="token"/> is not canceled.
+    /// </summary>
+    /// <param name="startedBy">For the topic.</param>
+    /// <returns>Null if it ended without a result.</returns>
+    public async Task<AutoFocusReport> RunAsync(string startedBy, CancellationToken token)
     {
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         Volatile.Write(ref current, cancellation);
         try
         {
             camera.Take();
-            return await FocusAsync(cancellation).ConfigureAwait(false);
+            return await FocusAsync(startedBy, cancellation).ConfigureAwait(false);
         }
         finally
         {
@@ -77,9 +102,9 @@ internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source, C
         }
     }
 
-    private async Task<bool> FocusAsync(CancellationTokenSource cancellation)
+    private async Task<AutoFocusReport> FocusAsync(string startedBy, CancellationTokenSource cancellation)
     {
-        TellOldEndpoints(running: true);
+        TellOldEndpoints(running: true, startedBy);
         IWindowService window = null;
         int before = source.Started;
         bool succeeded = false;
@@ -93,9 +118,9 @@ internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source, C
             cancellation.Token.ThrowIfCancellationRequested();
             // After several attempts NINA also returns the report of one it has rejected
             succeeded = source.Finish(before, canceled: false) && report != null;
-            if (!succeeded) return false;
+            if (!succeeded) return null;
             nina.ImageHistory?.AppendAutoFocusPoint(report);
-            return true;
+            return report;
         }
         finally
         {
@@ -106,7 +131,7 @@ internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source, C
     }
 
     /// <summary>What an older app and the jobs of the plugin look at; the ninaAPI would have been asked by the old endpoint.</summary>
-    private static void TellOldEndpoints(bool running)
+    private static void TellOldEndpoints(bool running, string startedBy = null)
     {
         lock (DataContainer.lockObj)
         {
@@ -119,7 +144,7 @@ internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source, C
             DataContainer.newAfGraph = false;
             DataContainer.afError = false;
             DataContainer.afErrorText = string.Empty;
-            DataContainer.RequestAutofocus("app");
+            DataContainer.RequestAutofocus(startedBy);
         }
     }
 }

@@ -682,6 +682,81 @@ public sealed class DeviceApiTests : IAsyncLifetime
         RigApi.AssertSucceeded(await api.RunJob("focuser/autofocus"));
     }
 
+    private static AutoFocusReport ReportAt(double position) => new() { CalculatedFocusPoint = new FocusPoint { Position = position } };
+
+    private Task<(int? Position, string Failure, int Attempts, string FirstFailure)> MeasureOffset(CancellationToken token = default) =>
+        Server.Controllers.FilterOffsetController.MeasureFilterFocusPositionAsync(new FilterInfo("Ha", 0, 1), token);
+
+    private void ReportSuccess()
+    {
+        foreach (var consumer in Rig.Focuser.Consumers.ToArray()) consumer.UpdateEndAutoFocusRun(new AutoFocusInfo(4.75, 12003, "Ha", DateTime.Now));
+    }
+
+    /// <summary>NINA's own autofocus writes a report for the attempt it rejects, too, and then tries again.</summary>
+    [Fact]
+    public async Task The_filter_offsets_wait_for_the_last_attempt_of_an_autofocus()
+    {
+        using var mediators = new MediatorsScope(Rig.Mediators);
+        Rig.FilterWheel.Info.SelectedFilter = new FilterInfo("Ha", 0, 1);
+        var secondAttempt = new TaskCompletionSource<AutoFocusReport?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Rig.Autofocus.Run = (_, _) =>
+        {
+            StartForeignAutofocus();
+            // What the report of the first attempt does
+            DataContainer.afRun = false;
+            return secondAttempt.Task;
+        };
+        var measuring = MeasureOffset();
+        await RigApi.Until(async () => (string?)(await api.State())["topics"]!["autofocus"]!["run"]?["startedBy"] == "filterOffsets");
+        await Task.Delay(1500);
+        Assert.False(measuring.IsCompleted);
+        ReportSuccess();
+        secondAttempt.SetResult(ReportAt(12003.6));
+        Assert.Equal((12004, null, 1, null), await measuring);
+        Assert.False(AutofocusStarter.IsActive);
+    }
+
+    [Fact]
+    public async Task The_filter_offsets_try_a_failed_autofocus_once_more_and_never_use_its_report()
+    {
+        using var mediators = new MediatorsScope(Rig.Mediators);
+        Rig.FilterWheel.Info.SelectedFilter = new FilterInfo("Ha", 0, 1);
+        int runs = 0;
+        Rig.Autofocus.Run = (_, _) =>
+        {
+            StartForeignAutofocus();
+            if (++runs == 2) ReportSuccess();
+            return Task.FromResult<AutoFocusReport?>(ReportAt(runs == 1 ? 500 : 12003));
+        };
+        var (position, failure, attempts, firstFailure) = await MeasureOffset();
+        Assert.Equal((12003, null, 2), (position, failure, attempts));
+        Assert.NotNull(firstFailure);
+
+        Rig.Autofocus.Run = (_, _) => Task.FromResult<AutoFocusReport?>(ReportAt(double.NaN));
+        (position, failure, attempts, _) = await MeasureOffset();
+        Assert.Equal((null, 2), (position, attempts));
+        Assert.Contains("non-finite", failure);
+    }
+
+    [Fact]
+    public async Task Stopping_the_filter_offsets_cancels_the_autofocus_and_waits_until_it_has_cleaned_up()
+    {
+        using var mediators = new MediatorsScope(Rig.Mediators);
+        using var stop = new CancellationTokenSource();
+        var cleanedUp = new TaskCompletionSource<AutoFocusReport?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken seen = default;
+        Rig.Autofocus.Run = (_, token) => { seen = token; return cleanedUp.Task; };
+        var measuring = MeasureOffset(stop.Token);
+        await RigApi.Until(() => AutofocusStarter.IsActive && seen.CanBeCanceled);
+        stop.Cancel();
+        Assert.True(seen.IsCancellationRequested);
+        await Task.Delay(200);
+        Assert.False(measuring.IsCompleted);
+        cleanedUp.SetResult(null);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => measuring);
+        Assert.Null(Rig.Camera.CaptureBlock);
+    }
+
     [Fact]
     public async Task The_shutdown_cancels_an_autofocus_of_v3_also_without_the_ninaAPI()
     {

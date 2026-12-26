@@ -29,7 +29,6 @@ internal class AutofocusWatcher : IFocuserConsumer {
     public void AutoFocusRunStarting() {
         lock (DataContainer.lockObj) {
             DataContainer.afRun = true;
-            DataContainer.afStartConfirmed = true;
         }
     }
 
