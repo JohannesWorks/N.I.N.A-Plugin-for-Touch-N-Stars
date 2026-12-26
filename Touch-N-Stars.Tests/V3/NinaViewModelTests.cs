@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Windows.Input;
+using NINA.Equipment.Equipment;
 using NINA.Equipment.Interfaces.ViewModel;
 using NINA.WPF.Base.Mediator;
 using Xunit;
@@ -24,13 +25,20 @@ public class NinaViewModelTests
         ["FlatDevice"] = [],
         ["WeatherData"] = [],
         ["SafetyMonitor"] = [],
-        ["Guider"] = [],
+        ["Guider"] = [nameof(FakeConnection.ClearGraphCommand)],
 #if PINS
         ["GuideCamera"] = []
 #endif
     };
 
     public static IEnumerable<object[]> Kinds => Used.Keys.Select(kind => new object[] { kind });
+
+    [Fact]
+    public void The_guider_has_its_graph()
+    {
+        Type guider = Assert.Single(typeof(DeviceMediator<,,>).Assembly.GetTypes(), type => type.Name == "GuiderVM");
+        Assert.Equal(typeof(GuideStepsHistory), guider.GetProperty(nameof(FakeConnection.GuideStepsHistory))?.PropertyType);
+    }
 
     [Theory]
     [MemberData(nameof(Kinds))]

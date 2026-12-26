@@ -11,7 +11,8 @@ using TouchNStars.Server.V3.Core;
 namespace TouchNStars.Server.V3.Domains;
 
 /// <summary>Calls to a driver that should return at once, but may hang. The client gets its answer in any case.</summary>
-internal sealed class DriverCalls(Action<string> logWarning, TimeProvider time = null)
+/// <param name="who">Whom the client gets to know as not responding.</param>
+internal sealed class DriverCalls(Action<string> logWarning, TimeProvider time = null, string who = "The driver")
 {
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
@@ -21,7 +22,8 @@ internal sealed class DriverCalls(Action<string> logWarning, TimeProvider time =
     public Task<CommandResult> RunAsync(string topic, Func<CommandResult> call) => RunAsync(topic, () => Task.FromResult(call()));
 
     /// <param name="urgent">A stop: also goes to a driver that has not returned from the last call.</param>
-    public async Task<CommandResult> RunAsync(string topic, Func<Task<CommandResult>> call, bool urgent = false)
+    /// <param name="limit">For what may take longer than <see cref="Limit"/>.</param>
+    public async Task<CommandResult> RunAsync(string topic, Func<Task<CommandResult>> call, bool urgent = false, TimeSpan? limit = null)
     {
         lock (hanging)
         {
@@ -30,7 +32,7 @@ internal sealed class DriverCalls(Action<string> logWarning, TimeProvider time =
         }
 
         Task<CommandResult> running = Task.Run(() => Guarded(topic, call));
-        if (await Task.WhenAny(running, Task.Delay(Limit, time)).ConfigureAwait(false) == running) return await running.ConfigureAwait(false);
+        if (await Task.WhenAny(running, Task.Delay(limit ?? Limit, time)).ConfigureAwait(false) == running) return await running.ConfigureAwait(false);
         lock (hanging) hanging[topic] = running;
         logWarning($"v3: the driver of the {topic} does not respond");
         return NotResponding(topic);
@@ -50,8 +52,8 @@ internal sealed class DriverCalls(Action<string> logWarning, TimeProvider time =
         }
     }
 
-    private static CommandResult NotResponding(string topic) =>
-        CommandResult.Failed(500, $"{topic}.notResponding", "The driver does not respond");
+    private CommandResult NotResponding(string topic) =>
+        CommandResult.Failed(500, $"{topic}.notResponding", $"{who} does not respond");
 }
 
 /// <summary>What only some drivers have, most of them of PINS. NINA has no interface for it, so it goes by the names.</summary>
@@ -68,7 +70,16 @@ internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, OtherUsers ot
         ["filterwheel"] = new(
             ["BoardTemperature", "Counter", "State", "States", "Speeds", "HasTurboMode"],
             ["FilterWheelAlias", "Speed", "TurboMode", "Autorun"]),
-        ["rotator"] = new([], ["Backlash"])
+        ["rotator"] = new([], ["Backlash"]),
+        ["flatdevice"] = new(["CurrentPositionAngle"], ["HeaterPower", "OpenPositionAngle", "ClosePositionAngle"])
+    };
+
+    /// <summary>What a driver would only cut off or refuse without a word.</summary>
+    private static readonly Dictionary<string, (double Minimum, double Maximum)> Limits = new()
+    {
+        ["HeaterPower"] = (0, 3),
+        ["OpenPositionAngle"] = (0, 360),
+        ["ClosePositionAngle"] = (0, 360)
     };
 
     public static bool HasSettings(string topic) => Settings.ContainsKey(topic);
@@ -110,6 +121,10 @@ internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, OtherUsers ot
             return CommandResult.Failed(400, "request.invalid", $"{name} takes a value of the type {property.PropertyType.Name}");
         }
         if (converted == null) return CommandResult.Failed(400, "request.invalid", $"{name} needs a value");
+        if (Limits.TryGetValue(name, out var limits) && Convert.ToDouble(converted) is var size && !(size >= limits.Minimum && size <= limits.Maximum))
+        {
+            return CommandResult.Failed(400, "request.invalid", $"{name} has to be from {limits.Minimum} to {limits.Maximum}");
+        }
         return await Alone(topic, "setSetting", () => property.SetValue(device, converted)).ConfigureAwait(false);
     });
 
@@ -135,6 +150,7 @@ internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, OtherUsers ot
     {
         "focuser" => RigDevices.Focuser,
         "filterwheel" => RigDevices.FilterWheel,
+        "flatdevice" => RigDevices.FlatPanel,
         _ => RigDevices.None
     };
 

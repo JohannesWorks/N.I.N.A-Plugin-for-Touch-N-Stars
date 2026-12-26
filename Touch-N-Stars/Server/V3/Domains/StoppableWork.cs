@@ -1,0 +1,50 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using TouchNStars.Server.Services;
+
+namespace TouchNStars.Server.V3.Domains;
+
+/// <summary>
+/// Work of a job that the shutdown at the end of the night has to stop before it moves anything. Static like its list, so
+/// that it also finds what was started before a restart of this server.
+/// </summary>
+internal sealed class StoppableWork(string activity)
+{
+    public static readonly StoppableWork CoverOpening = new(ActivityNames.CoverOpening);
+    public static readonly StoppableWork GuidingStart = new(ActivityNames.GuidingStart);
+
+    private CancellationTokenSource current;
+
+    /// <summary>One of <see cref="ActivityNames"/>.</summary>
+    public string Activity => activity;
+
+    public bool IsRunning => Volatile.Read(ref current) != null;
+
+    public async Task<T> RunAsync<T>(CancellationToken token, Func<CancellationToken, Task<T>> work)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Volatile.Write(ref current, cancellation);
+        try
+        {
+            return await work(cancellation.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Not if a newer one has begun beside a driver that hung
+            Interlocked.CompareExchange(ref current, null, cancellation);
+        }
+    }
+
+    public void Stop()
+    {
+        try
+        {
+            _ = Volatile.Read(ref current)?.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Just ended
+        }
+    }
+}

@@ -5,6 +5,8 @@ using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Equipment.MyFocuser;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
+using NINA.Profile.Interfaces;
+using TouchNStars.Server.Services;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
 
@@ -38,6 +40,8 @@ internal static class V3Platform
 
     public static PinsFocuserFields PinsFields(FocuserInfo info) => new(info.CanReverse, info.Reverse, info.CanSetMaxStep, info.MaxStep);
 
+    public static ICameraSettings GuideCameraSettings(IProfile profile) => profile.GuideCameraSettings;
+
     public static ICameraMediator GuideCamera(Mediators nina) => nina.GuideCamera;
 
     /// <summary>False if the focuser cannot do it, where PINS would do nothing.</summary>
@@ -54,6 +58,9 @@ internal static class V3Platform
         focuser.SetMaxStep(maxStep);
         return true;
     }
+
+    /// <summary>Ends a start of guiding, with the slew before it, that did not come over this contract.</summary>
+    public static void CancelGuidingStart() => InternalGuiderService.Instance.CancelGuidingStart();
 
     // MetaGuide needs user32.dll, SkyGuard a program that only exists for Windows, the Spike-a-Flat a Windows library
     private static readonly string[] WindowsOnly = ["MetaGuideGuider", "SkyGuardGuider", "AllProSpikeAFlat"];

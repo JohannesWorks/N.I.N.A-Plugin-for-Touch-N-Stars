@@ -6,6 +6,7 @@ using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Equipment.MyFocuser;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
+using NINA.Profile.Interfaces;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
 
@@ -36,6 +37,8 @@ internal static class V3Platform
 
     public static PinsFocuserFields PinsFields(FocuserInfo info) => null;
 
+    public static ICameraSettings GuideCameraSettings(IProfile profile) => null;
+
     /// <summary>NINA has one camera only.</summary>
     public static ICameraMediator GuideCamera(Mediators nina) => null;
 
@@ -43,6 +46,11 @@ internal static class V3Platform
     public static bool SetReverse(IFocuserMediator focuser, bool reverse) => false;
 
     public static bool SetMaxStep(IFocuserMediator focuser, int maxStep) => false;
+
+    /// <summary>Ends a start of guiding, with the slew before it, that did not come over this contract.</summary>
+    public static void CancelGuidingStart()
+    {
+    }
 
     /// <summary>Whether a device NINA lists can work on this computer.</summary>
     public static bool CanUse(IDevice device) => true;

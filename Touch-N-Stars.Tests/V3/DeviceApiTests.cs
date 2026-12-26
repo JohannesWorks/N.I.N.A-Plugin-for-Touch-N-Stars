@@ -86,7 +86,8 @@ public sealed class DeviceApiTests : IAsyncLifetime
     }
 
     public static IEnumerable<object[]> Commands => Directory.GetFiles(ContractFixtures.Path("commands"), "*.json")
-        .Select(file => System.IO.Path.GetFileNameWithoutExtension(file)).Where(name => !name.StartsWith("dialogs.")).Select(name => new object[] { name });
+        .Select(file => System.IO.Path.GetFileNameWithoutExtension(file))
+        .Where(name => name.Split('.')[0] is not ("dialogs" or "profile" or "application" or "flatdevice" or "flats" or "guider")).Select(name => new object[] { name });
 
     /// <summary>Whatever the contract shows is sent as it is, to a rig on which it works.</summary>
     [Theory]

@@ -32,6 +32,9 @@ internal sealed record JobStarted([property: JsonPropertyName("jobId")] string J
 internal sealed class JobFailedException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
+
+    /// <summary>For a cancellation that did not work: otherwise a job that was told to stop always ends as canceled.</summary>
+    public bool NotStopped { get; init; }
 }
 
 /// <summary>What the work of a job gets.</summary>
@@ -287,6 +290,12 @@ internal sealed class Jobs(LiveState state, Action<string> logWarning, TimeProvi
         lock (gate) return atWork.Any(job => job.Plan.Type == type);
     }
 
+    /// <summary>The first one that has not ended for the clients, null if there is none.</summary>
+    public string Running(string except)
+    {
+        lock (gate) return atWork.FirstOrDefault(job => job.Plan.Type != except && job.Info is null or { State: JobInfo.Running })?.Plan.Type;
+    }
+
     private static CommandResult NotFound() =>
         CommandResult.Failed(404, "jobs.notFound", "There is no such job, or it ended too long ago");
 
@@ -417,6 +426,7 @@ internal sealed class Jobs(LiveState state, Action<string> logWarning, TimeProvi
         string area = job.Plan.Area;
         // It may have been done before the cancellation arrived
         if (succeeded) return (JobInfo.Succeeded, null);
+        if (failure is JobFailedException { NotStopped: true } notStopped) return (JobInfo.Failed, new ErrorInfo(notStopped.Code, notStopped.Message));
         // Whatever a driver says once it was told to stop
         if (job.Stop == Stop.Canceled) return (JobInfo.Canceled, null);
         if (job.Stop == Stop.TimedOut)

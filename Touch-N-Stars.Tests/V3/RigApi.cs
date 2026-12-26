@@ -49,9 +49,13 @@ internal sealed class RigApi : IAsyncDisposable
 
     public FakeRig Rig { get; } = new();
     public FakeNinaLog Log { get; } = new();
+    public FakeFlatRuns Flats { get; } = new();
 
     /// <summary>What keeps devices busy outside of the jobs, such as the shutdown at the end of the night.</summary>
     public string? BusyReason { get; set; }
+
+    /// <summary>Asks the plugin itself, as outside of the tests.</summary>
+    public bool AsksPlugin { get; set; }
     public string Session { get; private set; } = "";
     public HttpClient Http => http;
 
@@ -60,7 +64,7 @@ internal sealed class RigApi : IAsyncDisposable
         var api = new RigApi();
         api.Rig.Camera.Info.IsExposing = false;
         api.http.BaseAddress = new Uri($"http://127.0.0.1:{TestPort.Free()}/");
-        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", _ => api.BusyReason, api.Log);
+        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats);
         api.server = api.v3.AddModules(new WebServer(o => o.WithUrlPrefix(api.http.BaseAddress.ToString()).WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule()));
         _ = api.server.RunAsync(api.lifetime.Token);

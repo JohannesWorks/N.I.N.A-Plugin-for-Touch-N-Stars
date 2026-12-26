@@ -13,6 +13,8 @@ internal sealed class PollingSource(
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(500);
 
+    public string Topic => topic;
+
     private readonly object gate = new();
     private ITimer timer;
     private object last;
@@ -28,6 +30,12 @@ internal sealed class PollingSource(
         }
     }
 
+    /// <summary>Publishes what is true now without waiting for the next poll.</summary>
+    public async Task RefreshAsync()
+    {
+        while (!await Poll().ConfigureAwait(false)) await Task.Delay(10).ConfigureAwait(false);
+    }
+
     public void Dispose()
     {
         lock (gate)
@@ -37,11 +45,13 @@ internal sealed class PollingSource(
         }
     }
 
-    private async Task Poll()
+    /// <returns>False if another one is still reading.</returns>
+    private async Task<bool> Poll()
     {
         lock (gate)
         {
-            if (disposed || reading) return;
+            if (disposed) return true;
+            if (reading) return false;
             reading = true;
         }
 
@@ -59,7 +69,7 @@ internal sealed class PollingSource(
         lock (gate)
         {
             reading = false;
-            if (disposed) return;
+            if (disposed) return true;
             if (failure != null)
             {
                 // Once, not with every poll
@@ -73,6 +83,7 @@ internal sealed class PollingSource(
             }
             failed = failure != null;
             last = content;
+            return true;
         }
     }
 }

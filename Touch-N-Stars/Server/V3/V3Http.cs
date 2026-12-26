@@ -67,6 +67,14 @@ internal static class V3Http
         if (!(value >= minimum && value <= maximum)) throw HttpException.BadRequest($"{field} has to be from {minimum} to {maximum}");
     }
 
+    /// <summary>The number after which a list of the past is to begin, from <c>?after=</c>; without it the whole list.</summary>
+    public static long After(IHttpContext context)
+    {
+        string text = context.GetRequestQueryData()["after"];
+        if (text == null) return 0;
+        return long.TryParse(text, out long after) && after >= 0 ? after : throw HttpException.BadRequest("after has to be a whole number from 0");
+    }
+
     public static Task SendResult(IHttpContext context, CommandResult result)
     {
         context.Response.StatusCode = result.Status;

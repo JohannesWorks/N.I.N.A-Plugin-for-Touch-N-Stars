@@ -48,6 +48,13 @@ internal static class Devices
 internal sealed class OtherUsers(Func<RigDevices, string> busyReason, Func<bool> isFocusing)
 {
     /// <summary>The answer to a command that would disturb them, null if it may start.</summary>
-    public CommandResult Refuse(string topic, RigDevices devices) =>
-        (isFocusing() ? "An autofocus is running" : busyReason(devices)) is { } reason ? Jobs.Busy(topic, reason) : null;
+    public CommandResult Refuse(string topic, RigDevices devices) => Reason(devices) is { } reason ? Jobs.Busy(topic, reason) : null;
+
+    /// <summary>The same for a job that had to wait before it could begin.</summary>
+    public void ThrowIfBusy(string topic, RigDevices devices)
+    {
+        if (Reason(devices) is { } reason) throw new JobFailedException($"{topic}.busy", reason);
+    }
+
+    private string Reason(RigDevices devices) => isFocusing() ? "An autofocus is running" : busyReason(devices);
 }

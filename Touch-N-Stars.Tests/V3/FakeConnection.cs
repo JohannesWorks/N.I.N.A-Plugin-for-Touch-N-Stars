@@ -1,5 +1,7 @@
 using System.Reflection;
 using System.Windows.Input;
+using NINA.Core.Enum;
+using NINA.Equipment.Equipment;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.ViewModel;
 
@@ -82,6 +84,8 @@ internal sealed class FakeConnection
     public FakeCommand HaltFocuserCommand { get; } = new();
     public FakeCommand FindHomeCommand { get; } = new();
     public FakeCommand ParkCommand { get; } = new();
+    public FakeCommand ClearGraphCommand { get; } = new();
+    public GuideStepsHistory GuideStepsHistory { get; } = new(100, GuiderScaleEnum.ARCSECONDS, 4);
 
     public List<IDevice> Listed { get; } = [new FakeDriver("No_Device"), new FakeDriver("Simulator"), new FakeDriver("Other")];
     public IDevice? Selected { get; set; }

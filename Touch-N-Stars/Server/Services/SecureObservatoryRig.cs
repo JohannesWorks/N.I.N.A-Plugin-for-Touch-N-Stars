@@ -118,6 +118,8 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
                 GuidingRestart = V3.Domains.AutofocusStarter.IsActive ? V3.Domains.AutofocusStarter.CleanUp : null
             },
             new("flats", () => FlatWizardService.IsRunning, () => { FlatWizardService.Stop(); return Task.CompletedTask; }),
+            Started(V3.Domains.StoppableWork.CoverOpening),
+            Started(V3.Domains.StoppableWork.GuidingStart),
         };
 #if PINS
         activities.Add(new("cone error measurement", () => ConeErrorService.Instance.IsActive,
@@ -136,6 +138,9 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
         }
 #endif
         return activities.Where(activity => activity.IsRunning()).ToList();
+
+        // Jobs of /api/v3: the one would open the cover after the shutdown has closed it, the other guide on the parked mount
+        static RigActivity Started(V3.Domains.StoppableWork work) => new(work.Activity, () => work.IsRunning, () => { work.Stop(); return Task.CompletedTask; });
     }
 
     public bool CameraConnected() => M.Camera?.GetInfo()?.Connected == true;
