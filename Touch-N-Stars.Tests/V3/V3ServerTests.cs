@@ -116,9 +116,11 @@ public sealed class V3ServerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/json", response.Content.Headers.ContentType!.MediaType);
         JsonNode info = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
-        // The version changes with every release
+        // The versions change with every release
         Assert.Matches(@"^\d+\.\d+\.\d+\.\d+$", (string)info["pluginVersion"]!);
         info["pluginVersion"] = "1.6.4.0";
+        Assert.Matches(@"^\d+\.\d+", (string)info["host"]!["version"]!);
+        info["host"]!["version"] = "3.3.0.1073";
         ContractFixtures.AssertMatches($"info.{ContractFixtures.Platform}.json", info.ToJsonString());
     }
 

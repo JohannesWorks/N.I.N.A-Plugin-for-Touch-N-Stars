@@ -67,12 +67,13 @@ internal sealed class RigApi : IAsyncDisposable
     /// <param name="rig">One that is already there, for a server that starts again.</param>
     /// <param name="mountTime">The clock of the stop of the mount.</param>
     /// <param name="jobsTime">The clock for the time a job may take.</param>
-    public static async Task<RigApi> StartAsync(FakeRig? rig = null, TimeProvider? mountTime = null, TimeProvider? jobsTime = null, FakeAssemblies? installed = null)
+    public static async Task<RigApi> StartAsync(FakeRig? rig = null, TimeProvider? mountTime = null, TimeProvider? jobsTime = null, FakeAssemblies? installed = null,
+        string autofocusReports = "no such folder")
     {
         var api = new RigApi { Rig = rig ?? new FakeRig(), Installed = installed ?? new() };
         api.Rig.Camera.Info.IsExposing = false;
         api.http.BaseAddress = new Uri($"http://127.0.0.1:{TestPort.Free()}/");
-        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats,
+        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), autofocusReports, devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats,
             mountTime, jobsTime, api.Installed.Find);
         api.server = api.v3.AddModules(new WebServer(o => o.WithUrlPrefix(api.http.BaseAddress.ToString()).WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule()));

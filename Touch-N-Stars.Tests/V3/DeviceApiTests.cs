@@ -89,7 +89,7 @@ public sealed class DeviceApiTests : IAsyncLifetime
         .Select(file => System.IO.Path.GetFileNameWithoutExtension(file)).Where(IsTestedHere).Select(name => new object[] { name });
 
     /// <summary>Areas with tests of their own send their commands there.</summary>
-    private static bool IsTestedHere(string name) => name.Split('.')[0] is "filterwheel" or "focuser" or "rotator" or "dome" or "switch" or "jobs"
+    private static bool IsTestedHere(string name) => name is not "focuser.lastReport" && name.Split('.')[0] is "filterwheel" or "focuser" or "rotator" or "dome" or "switch" or "jobs"
         || name is "camera.connect" or "camera.connectChosen" or "camera.devices" or "camera.disconnect" or "camera.rescan";
 
     /// <summary>Whatever the contract shows is sent as it is, to a rig on which it works.</summary>
@@ -444,6 +444,51 @@ public sealed class DeviceApiTests : IAsyncLifetime
         AssertFixture("focuser.notReached", await api.RunJob("focuser/move", new() { ["position"] = 12500 }));
         Rig.Focuser.Command = (method, _) => method.Name == "MoveFocuser" ? throw new InvalidOperationException("driver gone") : null;
         AssertFixture("focuser.failed", await api.RunJob("focuser/move", new() { ["position"] = 12500 }));
+    }
+
+    [Fact]
+    public async Task The_last_report_of_an_autofocus_is_read_from_the_newest_file()
+    {
+        AssertFixture("focuser.noReport", 404, await api.Send("GET", "focuser/last-report"));
+
+        string folder = Directory.CreateTempSubdirectory("tns-af").FullName;
+        try
+        {
+            await using RigApi other = await RigApi.StartAsync(autofocusReports: folder);
+            string path = Path.Combine(folder, "a.json");
+            string report = Newtonsoft.Json.JsonConvert.SerializeObject(new AutoFocusReport
+            {
+                Timestamp = new DateTime(2026, 12, 25, 21, 33, 0, DateTimeKind.Utc),
+                Temperature = 4.75,
+                Filter = "L",
+                Method = "STARHFR",
+                Fitting = "HYPERBOLIC",
+                InitialFocusPoint = new() { Position = 12050 },
+                CalculatedFocusPoint = new() { Position = 12003, Value = 2.1013 },
+                MeasurePoints = [new() { Position = 11900, Value = 4.0125, Error = 0.3512 }, new() { Position = 12000, Value = 2.105, Error = 0.2001 }],
+                Intersections = new() { HyperbolicMinimum = new() { Position = 12003, Value = 2.1013 }, QuadraticMinimum = new() { Position = 12001, Value = 2.105 } },
+                Fittings = new() { Hyperbolic = "y = 2.1013 * cosh(asinh((12003.25 - x) / 61.5))", Quadratic = "y = 0.0001877 * x^2 + -4.5052 * x + 27033.3" },
+                RSquares = new() { Hyperbolic = 0.9987, Quadratic = 0.9654 }
+            });
+            await File.WriteAllTextAsync(path, report);
+            (int status, JsonNode body) = await other.Send("GET", "focuser/last-report");
+            Assert.Equal(200, status);
+            Assert.True(JsonNode.DeepEquals(ContractFixtures.Read("commands/focuser.lastReport.json")["answer"], body), body.ToJsonString());
+
+            // NINA is just writing it
+            await File.WriteAllTextAsync(path, report[..50]);
+            Task<(int Status, JsonNode Body)> reading = other.Send("GET", "focuser/last-report");
+            await Task.Delay(150);
+            await File.WriteAllTextAsync(path, report);
+            Assert.Equal(200, (await reading).Status);
+
+            await File.WriteAllTextAsync(path, "damaged");
+            RigApi.AssertError(await other.Send("GET", "focuser/last-report"), 500, "focuser.failed");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

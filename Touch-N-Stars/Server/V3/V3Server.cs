@@ -73,7 +73,8 @@ internal sealed class V3Server : IDisposable
         dialogs = new Dialogs(dialogHost ?? V3Platform.CreateDialogHost(logWarning), state.Session);
         requests = new RequestLog(logWarning);
         jobs = new Jobs(state, logWarning, jobsTime);
-        List<ITopicSource> work = CreateWorkSources(nina, new AutofocusHost(nina, autofocusReports ?? CoreUtility.AfPath), state, logWarning);
+        var autofocusHost = new AutofocusHost(nina, autofocusReports ?? CoreUtility.AfPath);
+        List<ITopicSource> work = CreateWorkSources(nina, autofocusHost, state, logWarning);
         var profile = new ProfileSource(nina.Profile, state, logWarning);
         PollingSource flatsTopic = work.OfType<PollingSource>().Single(source => source.Topic == "flats");
         recorder = new RigRecorder(nina, ninaLog, logWarning);
@@ -121,7 +122,7 @@ internal sealed class V3Server : IDisposable
             _ => cameras[topic].Commands.RefuseChange()
         });
         filterWheel = new FilterWheelCommands(nina, jobs, others);
-        focuser = new FocuserCommands(nina, jobs, calls, autofocus, others);
+        focuser = new FocuserCommands(nina, jobs, calls, autofocus, others, autofocusHost.ReadReport);
         rotator = new RotatorCommands(nina, jobs, calls, others);
         dome = new DomeCommands(nina, jobs, calls);
         switches = new SwitchCommands(nina, jobs);

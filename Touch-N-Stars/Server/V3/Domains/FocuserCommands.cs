@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using NINA.Equipment.Interfaces;
@@ -12,7 +14,7 @@ internal sealed record PositionResult([property: JsonPropertyName("position")] d
 
 /// <summary>Moving the focuser and starting an autofocus.</summary>
 internal sealed class FocuserCommands(
-    Mediators nina, Jobs jobs, DriverCalls drivers, AutofocusStarter autofocus, OtherUsers others)
+    Mediators nina, Jobs jobs, DriverCalls drivers, AutofocusStarter autofocus, OtherUsers others, Func<AutofocusReport> readReport)
 {
     private const string Topic = "focuser";
     public const string MoveJob = Topic + ".move";
@@ -31,6 +33,10 @@ internal sealed class FocuserCommands(
 
     /// <summary>How often it has to stand in a row: right after the halt a driver may not have noticed yet.</summary>
     private const int LooksAtRest = 3;
+
+    private const int ReportAttempts = 5;
+
+    private static readonly TimeSpan ReportInterval = TimeSpan.FromMilliseconds(100);
 
     private bool IsConnected => nina.Focuser.GetInfo()?.Connected == true;
 
@@ -102,6 +108,29 @@ internal sealed class FocuserCommands(
         if (await autofocus.RunAsync(job).ConfigureAwait(false)) return null;
         job.Token.ThrowIfCancellationRequested();
         throw new JobFailedException($"{Topic}.autofocusFailed", "The autofocus ended without a result; lastRun of the topic autofocus says why");
+    }
+
+    /// <summary>The newest report of an autofocus. One that was canceled has none, so it can be of a run before the last one.</summary>
+    public async Task<CommandResult> ReadLastReportAsync()
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return readReport() is { } report
+                    ? new CommandResult(200, report)
+                    : CommandResult.Failed(404, $"{Topic}.noReport", "There is no report of an autofocus");
+            }
+            catch (Exception ex) when (ex is IOException or JsonException && attempt < ReportAttempts)
+            {
+                // NINA is just writing it
+                await Task.Delay(ReportInterval).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException)
+            {
+                return CommandResult.Failed(500, $"{Topic}.failed", $"The report of the last autofocus could not be read: {ex.Message}");
+            }
+        }
     }
 
     public Task<CommandResult> SetReverseAsync(bool enabled) => SetAsync("reverse", "reverse its direction", () => V3Platform.SetReverse(nina.Focuser, enabled));

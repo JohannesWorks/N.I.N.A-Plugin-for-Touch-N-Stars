@@ -15,6 +15,8 @@ namespace TouchNStars.Server.V3.Platform;
 /// <summary>What differs between NINA and PINS; this is the PINS side.</summary>
 internal static class V3Platform
 {
+    public const string HostName = "PINS";
+
     /// <summary>The features a client may offer on this rig.</summary>
     public static readonly IReadOnlyDictionary<string, bool> Capabilities = new Dictionary<string, bool>
     {

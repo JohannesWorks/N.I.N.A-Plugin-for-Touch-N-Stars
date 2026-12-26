@@ -126,6 +126,9 @@ public sealed class FocuserController : CommandController
     [Route(HttpVerbs.Post, "/focuser/autofocus")]
     public Task Autofocus() => Run(focuser.StartAutofocus);
 
+    [Route(HttpVerbs.Get, "/focuser/last-report")]
+    public async Task LastReport() => await V3Http.SendResult(HttpContext, await focuser.ReadLastReportAsync());
+
     [Route(HttpVerbs.Put, "/focuser/reverse")]
     public Task Reverse() => Run<EnabledRequest>(request => focuser.SetReverseAsync(request.Enabled.Value));
 
