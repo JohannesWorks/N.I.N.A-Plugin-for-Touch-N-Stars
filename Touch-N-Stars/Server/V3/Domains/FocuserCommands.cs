@@ -81,7 +81,8 @@ internal sealed class FocuserCommands(
                 // Nobody sends it on its way again if only we have moved it
                 if (stands == LooksAtRest && isOurs) break;
             }
-            if (stands > 0 && !restarted) return Devices.Done;
+            // Also if a newer command of ours has moved it on
+            if (jobs.IsRunning(MoveJob) || (stands > 0 && !restarted)) return Devices.Done;
             return Jobs.Busy(Topic, jobs.UserOf(Topic, except: MoveJob) is { } other
                 ? $"{other} moves the focuser again; cancel that job"
                 : "The focuser still moves: it cannot be halted, or something else in NINA sends it on its way again");

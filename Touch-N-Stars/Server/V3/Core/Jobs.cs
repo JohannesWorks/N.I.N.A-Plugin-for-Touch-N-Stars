@@ -287,6 +287,12 @@ internal sealed class Jobs(LiveState state, Action<string> logWarning, TimeProvi
         lock (gate) return atWork.Any(job => job.Plan.Type == type);
     }
 
+    /// <summary>At work and not told to stop.</summary>
+    public bool IsRunning(string type)
+    {
+        lock (gate) return atWork.Any(job => job.Plan.Type == type && job.Stop == Stop.No);
+    }
+
     private static CommandResult NotFound() =>
         CommandResult.Failed(404, "jobs.notFound", "There is no such job, or it ended too long ago");
 

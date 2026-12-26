@@ -424,6 +424,159 @@ public sealed class DomeSwitchApiTests : IAsyncLifetime
         Assert.Equal(2, Calls.Count(name => name == call));
     }
 
+    /// <summary>An opening that waits for the end of a home has not touched the shutter yet.</summary>
+    private async Task<(string Open, TaskCompletionSource<bool> Home)> OpenDuringHome(ShutterState before = ShutterState.ShutterError)
+    {
+        Rig.Dome.Info.ShutterStatus = before;
+        TaskCompletionSource<bool> home = KeepRunning("FindHome");
+        await api.StartJob("dome/home");
+        await RigApi.Until(() => Calls.Length == 1);
+        return (await api.StartJob("dome/open"), home);
+    }
+
+    [Theory]
+    [InlineData(ShutterState.ShutterClosed, "dome.notReached")]
+    [InlineData(ShutterState.ShutterClosing, "dome.shutterClosing")]
+    public async Task A_waiting_opening_does_not_open_a_roof_that_somebody_closes_meanwhile(ShutterState meanwhile, string code)
+    {
+        (string open, TaskCompletionSource<bool> home) = await OpenDuringHome();
+        Rig.Dome.Info.ShutterStatus = meanwhile;
+        home.SetResult(true);
+        RigApi.AssertFailed(await api.Ended(open), code);
+        Assert.DoesNotContain("OpenShutter", Calls);
+    }
+
+    [Theory]
+    [InlineData("close")]
+    [InlineData("cancel")]
+    public async Task A_waiting_opening_can_always_be_ended(string how)
+    {
+        (string open, TaskCompletionSource<bool> home) = await OpenDuringHome();
+        // By somebody in NINA
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosing;
+        string? close = how == "close" ? await api.StartJob("dome/close") : null;
+        if (close == null) Assert.Equal(200, (await api.Send("DELETE", $"jobs/{open}")).Status);
+        Assert.Equal("canceled", (string?)(await api.Ended(open))["state"]);
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        home.SetResult(true);
+        if (close != null) RigApi.AssertSucceeded(await api.Ended(close));
+        await Task.Delay(300);
+        Assert.Equal(["FindHome"], Calls);
+    }
+
+    /// <summary>An ASCOM dome closes its shutter completely before it opens it from an error. Ending that leaves it half open.</summary>
+    [Fact]
+    public async Task Closing_also_ends_an_opening_that_closes_the_shutter_first()
+    {
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterError;
+        KeepRunning("OpenShutter");
+        string open = await api.StartJob("dome/open");
+        await RigApi.Until(() => Calls.Length == 1);
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosing;
+        string close = await api.StartJob("dome/close");
+        Assert.Equal("canceled", (string?)(await api.Ended(open))["state"]);
+        await Task.Delay(500);
+        // NINA would only wait for the end of the closing that was ended
+        Assert.Equal(["OpenShutter"], Calls);
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterError;
+        RigApi.AssertSucceeded(await api.Ended(close));
+        Assert.Equal(["OpenShutter", "CloseShutter"], Calls);
+    }
+
+    [Fact]
+    public async Task Closing_does_not_believe_that_the_shutter_is_closed_right_after_an_opening()
+    {
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        KeepRunning("OpenShutter");
+        await api.StartJob("dome/open");
+        await RigApi.Until(() => Calls.Length == 1);
+        string close = await api.StartJob("dome/close");
+        await Task.Delay(1000);
+        Assert.Equal("running", await StateOf(close));
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterOpening;
+        RigApi.AssertSucceeded(await api.Ended(close));
+        Assert.Equal(["OpenShutter", "CloseShutter"], Calls);
+    }
+
+    [Fact]
+    public async Task Closing_waits_for_every_stop_that_is_still_on_its_way()
+    {
+        using var first = new ManualResetEventSlim();
+        int stops = 0;
+        Rig.DomeDriver.WhenStopped = () => { if (Interlocked.Increment(ref stops) == 1) first.Wait(TimeSpan.FromSeconds(20)); };
+        Task<(int Status, JsonNode Body)> slow = api.Post("dome/stop");
+        await RigApi.Until(() => Volatile.Read(ref stops) == 1);
+        Assert.Equal(200, (await api.Post("dome/stop")).Status);
+        string close = await api.StartJob("dome/close");
+        await Task.Delay(700);
+        Assert.DoesNotContain("CloseShutter", Calls);
+        first.Set();
+        Assert.Equal(200, (await slow).Status);
+        RigApi.AssertSucceeded(await api.Ended(close));
+        Assert.Contains("CloseShutter", Calls);
+    }
+
+    [Fact]
+    public async Task Closing_waits_for_the_end_of_a_canceled_slew()
+    {
+        TaskCompletionSource look = EndsMovesLate("SlewToAzimuth", () => Task.FromResult(false));
+        string slew = await api.StartJob("dome/slew", new() { ["azimuth"] = 5 });
+        await RigApi.Until(() => Calls.Contains("SlewToAzimuth"));
+        Assert.Equal(200, (await api.Send("DELETE", $"jobs/{slew}")).Status);
+        string close = await api.StartJob("dome/close");
+        await Task.Delay(400);
+        Assert.DoesNotContain("CloseShutter", Calls);
+        look.SetResult();
+        await RigApi.Until(() => Calls.Contains("CloseShutter"));
+        Assert.Equal(ShutterState.ShutterClosing, Rig.DomeDriver.Shutter);
+        Rig.DomeDriver.Shutter = ShutterState.ShutterClosed;
+        RigApi.AssertSucceeded(await api.Ended(close));
+    }
+
+    [Fact]
+    public async Task Opening_a_closed_roof_follows_a_home()
+    {
+        (string open, TaskCompletionSource<bool> home) = await OpenDuringHome(ShutterState.ShutterClosed);
+        home.SetResult(true);
+        RigApi.AssertSucceeded(await api.Ended(open));
+        Assert.Equal(["FindHome", "OpenShutter"], Calls);
+    }
+
+    [Fact]
+    public async Task What_NINA_believes_does_not_prove_that_the_roof_is_closed()
+    {
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        Rig.DomeDriver.WhenShutterIsRead = () => throw new InvalidOperationException("no answer");
+        RigApi.AssertFailed(await api.RunJob("dome/close"), "dome.notReached", "The dome does not tell where the shutter is");
+        Rig.DomeDriver.WhenShutterIsRead = null;
+        RigApi.AssertSucceeded(await api.RunJob("dome/close"));
+    }
+
+    /// <summary>The driver gave up waiting, but the shutter goes on.</summary>
+    [Fact]
+    public async Task A_closing_the_driver_does_not_wait_for_is_followed_to_its_end()
+    {
+        Rig.Dome.Command = (method, _) =>
+        {
+            if (method.Name != "CloseShutter") return null;
+            Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosing;
+            return Task.FromCanceled<bool>(new CancellationToken(true));
+        };
+        string close = await api.StartJob("dome/close");
+        await Task.Delay(600);
+        Assert.Equal("running", await StateOf(close));
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        RigApi.AssertSucceeded(await api.Ended(close));
+    }
+
+    /// <summary>Nobody has canceled anything, and the roof stands open: that must not look like the wish of the user.</summary>
+    [Fact]
+    public async Task A_driver_that_gives_up_closing_is_a_failure()
+    {
+        Rig.Dome.Command = (method, _) => method.Name == "CloseShutter" ? Task.FromCanceled<bool>(new CancellationToken(true)) : null;
+        RigApi.AssertFailed(await api.RunJob("dome/close"), "dome.notReached", "The shutter stopped at ShutterOpen");
+    }
+
     [Fact]
     public async Task A_stop_also_ends_a_closing_that_still_waits()
     {

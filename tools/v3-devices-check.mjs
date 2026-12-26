@@ -271,6 +271,37 @@ async function checkRoof() {
   expectRefusal('roof: home while opening', await post('dome/home'), 'dome.busy');
   await expectEnd('roof: the opening got through', open, 'succeeded', 120);
   await expectEnd('roof: close at the end', await post('dome/close'), 'succeeded', 120);
+  const isClosed = () => until(() => shutter() === 'ShutterClosed', 8);
+  // An opening that is ended at once: the dome still says that it is closed
+  for (const wait of [0, 300, 1500]) {
+    const opening = await post('dome/open');
+    await sleep(wait);
+    const closing = await ending(await post('dome/close'), 150);
+    check(`roof: close ${wait} ms after an opening`, closing === 'succeeded' && (await isClosed()), `open ${await ending(opening)}, close ${closing}, ${shutter()}`);
+  }
+  // From an error an ASCOM dome closes completely before it opens
+  await post('dome/open');
+  await sleep(4000);
+  await post('dome/stop');
+  await until(() => !/Opening/.test(shutter()), 8);
+  const stood = shutter();
+  const again = await post('dome/open');
+  await sleep(2500);
+  const during = shutter();
+  const over = await ending(await post('dome/close'), 150);
+  check('roof: close during an opening from halfway', over === 'succeeded' && (await isClosed()), `stood ${stood}, then ${during}, open ${await ending(again)}, close ${over}, ${shutter()}`);
+  // An opening that waits for a home
+  await expectEnd('roof: turn away', await post('dome/slew', { azimuth: 200 }), 'succeeded', 120);
+  let home = await post('dome/home');
+  await expectEnd('roof: open during a home', await post('dome/open'), 'succeeded', 150);
+  await ending(home, 120);
+  await expectEnd('roof: turn away', await post('dome/slew', { azimuth: 200 }), 'succeeded', 120);
+  home = await post('dome/home');
+  const waiting = await post('dome/open');
+  await expectEnd('roof: close while an opening waits', await post('dome/close'), 'succeeded', 150);
+  await expectEnd('roof: the waiting opening is over', waiting, 'canceled');
+  await sleep(6000);
+  check('roof: and stays closed', shutter() === 'ShutterClosed', shutter());
 }
 
 async function checkSwitch() {

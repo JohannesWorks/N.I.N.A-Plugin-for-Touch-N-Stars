@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -39,19 +40,40 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
     /// <summary>For reading a property; a driver that hangs must not keep anybody from closing the roof.</summary>
     private static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(2);
 
+    private static readonly TimeSpan AsksAgainAfter = TimeSpan.FromSeconds(30);
+
     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(250);
 
     /// <summary>NINA's own buttons for what ends a closing at its beginning, see <see cref="DomeInterlock"/>.</summary>
     private static readonly string[] NinaButtons = ["FindHomeCommand", "ParkCommand"];
 
     /// <summary>Some times the interval at which NINA asks the dome.</summary>
-    private const int LooksForNews = 40;
+    private static readonly TimeSpan NewsWithin = TimeSpan.FromSeconds(10);
 
-    /// <summary>One minute. A dome that does not listen to the stop may well take longer to close, and NINA follows it then.</summary>
-    private const int LooksForStop = 240;
+    /// <summary>A dome that does not listen to the stop may well take longer to close, and NINA follows it then.</summary>
+    private static readonly TimeSpan StopsWithin = TimeSpan.FromMinutes(1);
 
-    /// <summary>The last stop command, until a shutter command has waited for its effect.</summary>
+    /// <summary>How long a shutter that was told to open may still say that it is closed.</summary>
+    private static readonly TimeSpan BeginsWithin = TimeSpan.FromSeconds(3);
+
+    private readonly object gate = new();
+
+    /// <summary>The stop commands on their way to the driver, until a shutter command has waited for their effect.</summary>
     private Task lastStop;
+
+    /// <summary>When the last one of them returned.</summary>
+    private long lastStopReturned;
+
+    /// <summary>When an opening of ours was last sent or ended.</summary>
+    private long? lastOpening;
+
+    /// <summary>Whether the closing that is under way has been sent.</summary>
+    private bool closeIsSent;
+
+    /// <summary>A question the driver has not answered in time.</summary>
+    private sealed record Question(Task Answer, object Device, long Since);
+
+    private Question unanswered;
 
     private DomeInfo Info => nina.Dome.GetInfo();
 
@@ -60,23 +82,33 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
     private IDome Device => nina.Dome.GetDevice() as IDome ?? throw Devices.ConnectionLost(Topic);
 
     /// <summary>From the dome itself, as NINA only asks it now and then. If it does not answer, what NINA knows.</summary>
-    private ShutterState ReadShutter()
+    private ShutterState ReadShutter() => AskShutter() ?? Info.ShutterStatus;
+
+    /// <summary>Null if the dome does not answer.</summary>
+    private ShutterState? AskShutter()
     {
+        object device = nina.Dome.GetDevice();
+        // Every further question would only take another thread. Now and then one all the same: the driver may have recovered
+        if (Volatile.Read(ref unanswered) is { Answer.IsCompleted: false } last && last.Device == device && Stopwatch.GetElapsedTime(last.Since) < AsksAgainAfter)
+        {
+            return null;
+        }
         try
         {
+            long began = Stopwatch.GetTimestamp();
             Task<ShutterState> reading = Task.Run(() => Device.ShutterStatus);
             if (reading.Wait(ReadLimit)) return reading.Result;
+            Volatile.Write(ref unanswered, new Question(reading, device, began));
         }
         catch (AggregateException)
         {
         }
-        return Info.ShutterStatus;
+        return null;
     }
 
     // The rules
 
-    private DomeSituation Situation => new(
-        Info.CanSetShutter, ReadShutter(), jobs.IsAtWork(OpenJob), jobs.IsAtWork(CloseJob), jobs.IsAtWork(ParkJob));
+    private DomeSituation Situation => new(Info.CanSetShutter, ReadShutter(), jobs.IsAtWork(CloseJob), Volatile.Read(ref closeIsSent), jobs.IsAtWork(ParkJob));
 
     private string RefusalOf(DomeIntent intent) => DomeInterlock.Refuses(intent, Situation);
 
@@ -100,11 +132,53 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
 
     /// <summary>
     /// Waits for the end of a home, whose beginning may still stop the shutter. Never for a closing: closing once more would then be
-    /// answered with "is running", and the roof would open after it.
+    /// answered with "is running", and the roof would open after it. Nor does it open a roof that somebody has closed meanwhile.
     /// </summary>
-    public CommandResult Open() => jobs.Start(
-        ShutterPlan(OpenJob, [Shutter, OpenOrPark], [], nina.Dome.OpenShutter) with { WaitsFor = [HomeJob] },
-        () => CheckShutter() ?? Refuse(DomeIntent.Open));
+    public CommandResult Open()
+    {
+        ShutterState before = ShutterState.ShutterNone;
+        bool isSent = false;
+        return jobs.Start(ShutterPlan(OpenJob, [Shutter, OpenOrPark], [], async token =>
+        {
+            DomeSituation now = Situation;
+            if (DomeInterlock.Refuses(DomeIntent.Open, now) is { } code) throw new JobFailedException($"{Topic}.{code}", TextOf(code));
+            if (now.Shutter == ShutterState.ShutterClosed && before != ShutterState.ShutterClosed)
+            {
+                throw new JobFailedException($"{Topic}.notReached", "The shutter was closed before the opening began");
+            }
+            token.ThrowIfCancellationRequested();
+            Volatile.Write(ref isSent, true);
+            Opens();
+            try
+            {
+                return await nina.Dome.OpenShutter(token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Opens();
+            }
+        }) with
+        {
+            WaitsFor = [HomeJob],
+            // Ends nothing as long as it waits
+            RefuseCancel = () => Volatile.Read(ref isSent) ? Refuse(DomeIntent.Cancel) : null
+        }, () =>
+        {
+            if (CheckShutter() is { } refusal) return refusal;
+            before = ReadShutter();
+            return Refuse(DomeIntent.Open);
+        });
+    }
+
+    private void Opens()
+    {
+        lock (gate) lastOpening = Stopwatch.GetTimestamp();
+    }
+
+    private bool HasJustOpened()
+    {
+        lock (gate) return lastOpening is { } at && Stopwatch.GetElapsedTime(at) < NewsWithin;
+    }
 
     /// <summary>
     /// Ends an opening and a home that are under way. Waits for the end of the home and of a parking: both may still send the
@@ -112,8 +186,21 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
     /// NINA has begun meanwhile; then it is left to end by itself.
     /// </summary>
     public CommandResult Close() => jobs.Start(
-        ShutterPlan(CloseJob, [Shutter], IsConnected && ReadShutter() == ShutterState.ShutterClosing ? [OpenJob] : [OpenJob, HomeJob], nina.Dome.CloseShutter) with { WaitsFor = [HomeJob, ParkJob] },
+        ShutterPlan(CloseJob, [Shutter], IsConnected && ReadShutter() == ShutterState.ShutterClosing ? [OpenJob] : [OpenJob, HomeJob], SendClosing) with { WaitsFor = [HomeJob, ParkJob] },
         () => CheckShutter() ?? Refuse(DomeIntent.Close));
+
+    private async Task<bool> SendClosing(CancellationToken token)
+    {
+        Volatile.Write(ref closeIsSent, true);
+        try
+        {
+            return await nina.Dome.CloseShutter(token).ConfigureAwait(false);
+        }
+        finally
+        {
+            Volatile.Write(ref closeIsSent, false);
+        }
+    }
 
     private CommandResult CheckShutter()
     {
@@ -121,58 +208,96 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
         return Info.CanSetShutter ? null : Devices.NotSupported(Topic, "move its shutter");
     }
 
-    private JobPlan ShutterPlan(string type, string[] uses, string[] replaces, Func<CancellationToken, Task<bool>> move) => Plan(type, uses, replaces, async job =>
+    private JobPlan ShutterPlan(string type, string[] uses, string[] replaces, Func<CancellationToken, Task<bool>> move)
     {
         bool opening = type == OpenJob;
+        bool endsOpening = !opening && jobs.IsAtWork(OpenJob);
+        return Plan(type, uses, replaces, job => MoveShutter(opening, endsOpening, move, job)) with
+        {
+            // The end of a motion stops the shutter as well
+            WaitsForEnding = [type, SlewJob, SyncJob, FollowJob]
+        };
+    }
+
+    private async Task<object> MoveShutter(bool opening, bool endsOpening, Func<CancellationToken, Task<bool>> move, JobContext job)
+    {
         while (!opening && NinaButtons.Any(button => NinaViewModel.IsRunning(nina.Dome, button)))
         {
             await Task.Delay(LookInterval, job.Token).ConfigureAwait(false);
         }
-        await WaitForStop(job.Token).ConfigureAwait(false);
-        await WaitForNews(job.Token).ConfigureAwait(false);
+        bool wasStopped = await WaitForStop(job.Token).ConfigureAwait(false);
+        // An opening from an error closes the shutter first
+        if (endsOpening) await LookWhile(shutter => shutter == ShutterState.ShutterClosing, StopsWithin, job.Token).ConfigureAwait(false);
+        if (!opening && (endsOpening || wasStopped || HasJustOpened()))
+        {
+            // It may have begun to open and not say so yet
+            await LookWhile(shutter => shutter == ShutterState.ShutterClosed, BeginsWithin, job.Token).ConfigureAwait(false);
+        }
+        // NINA does nothing if it believes that the shutter is there already. Right after another command that is what it was
+        // before, so it first has to notice.
+        await LookWhile(shutter => shutter != Info.ShutterStatus, NewsWithin, job.Token).ConfigureAwait(false);
         // By the parking it has waited for
-        if (!opening && ReadShutter() == ShutterState.ShutterClosed) return null;
+        if (!opening && AskShutter() == ShutterState.ShutterClosed) return null;
         // Reading takes a while, and a command to a dome that was stopped meanwhile is still carried out
         job.Token.ThrowIfCancellationRequested();
-        bool done = await move(job.Token).ConfigureAwait(false);
+        bool done;
+        try
+        {
+            done = await move(job.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!job.Token.IsCancellationRequested)
+        {
+            // Nobody has canceled the job: a driver that ran out of time, or somebody in NINA. The shutter itself tells what came of it
+            done = true;
+        }
         if (!done)
         {
             job.Token.ThrowIfCancellationRequested();
             throw Refusal(opening);
         }
         // NINA says yes as soon as nothing moves any more, wherever the shutter has stopped
-        ShutterState now;
-        while ((now = ReadShutter()) == (opening ? ShutterState.ShutterOpening : ShutterState.ShutterClosing))
+        while (ReadShutter() == (opening ? ShutterState.ShutterOpening : ShutterState.ShutterClosing))
         {
             await Task.Delay(LookInterval, job.Token).ConfigureAwait(false);
         }
-        if (now == (opening ? ShutterState.ShutterOpen : ShutterState.ShutterClosed)) return null;
+        // What NINA believes is not enough: it may be from before
+        ShutterState? answer = null;
+        await LookWhile(_ => (answer = AskShutter()) == null, NewsWithin, job.Token).ConfigureAwait(false);
+        if (answer == (opening ? ShutterState.ShutterOpen : ShutterState.ShutterClosed)) return null;
         job.Token.ThrowIfCancellationRequested();
-        throw NotReached(now);
-    });
+        if (!IsConnected) throw Devices.ConnectionLost(Topic);
+        throw answer is { } there ? NotReached(there) : new JobFailedException($"{Topic}.notReached", "The dome does not tell where the shutter is");
+    }
 
     /// <summary>
     /// As long as a stopped shutter still says that it closes, NINA would not send another closing but wait for the end of that one, and
     /// the roof would stay half open.
     /// </summary>
-    private async Task WaitForStop(CancellationToken token)
+    /// <returns>Whether there was a stop.</returns>
+    private async Task<bool> WaitForStop(CancellationToken token)
     {
-        if (Volatile.Read(ref lastStop) is not { } stop) return;
-        await stop.WaitAsync(token).ConfigureAwait(false);
-        for (int i = 0; i < LooksForStop && ReadShutter() is (ShutterState.ShutterOpening or ShutterState.ShutterClosing); i++)
+        Task stop;
+        lock (gate)
         {
-            await Task.Delay(LookInterval, token).ConfigureAwait(false);
+            // One of long ago has nothing to do with what moves now
+            if (lastStop is { IsCompleted: true } && Stopwatch.GetElapsedTime(lastStopReturned) > StopsWithin) lastStop = null;
+            stop = lastStop;
         }
-        Interlocked.CompareExchange(ref lastStop, null, stop);
+        if (stop == null) return false;
+        await Task.WhenAny(stop, Task.Delay(StopsWithin, token)).ConfigureAwait(false);
+        await LookWhile(shutter => shutter is ShutterState.ShutterOpening or ShutterState.ShutterClosing, StopsWithin, token).ConfigureAwait(false);
+        lock (gate)
+        {
+            if (lastStop == stop) lastStop = null;
+        }
+        return true;
     }
 
-    /// <summary>
-    /// NINA does nothing if it believes that the shutter is there already. Right after another command that is what it was
-    /// before, so it first has to notice.
-    /// </summary>
-    private async Task WaitForNews(CancellationToken token)
+    private async Task LookWhile(Func<ShutterState, bool> condition, TimeSpan limit, CancellationToken token)
     {
-        for (int i = 0; i < LooksForNews && Info.ShutterStatus != ReadShutter(); i++)
+        token.ThrowIfCancellationRequested();
+        long began = Stopwatch.GetTimestamp();
+        while (condition(ReadShutter()) && Stopwatch.GetElapsedTime(began) < limit)
         {
             await Task.Delay(LookInterval, token).ConfigureAwait(false);
         }
@@ -295,32 +420,29 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
     /// Stops everything, whoever started it, the shutter and following the mount included. Not with NINA's own button: that
     /// waits for the end of following before it tells the dome, and could stop a roof that is told to close meanwhile.
     /// </summary>
-    public async Task<CommandResult> StopAsync()
+    public Task<CommandResult> StopAsync()
     {
-        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Volatile.Write(ref lastStop, sent.Task);
-        try
-        {
-            return await StopNowAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            sent.SetResult();
-        }
-    }
-
-    private Task<CommandResult> StopNowAsync()
-    {
+        // Until the driver has really returned, which may be long after the answer
+        var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (gate) lastStop = lastStop is { IsCompleted: false } ? Task.WhenAll(lastStop, returned.Task) : returned.Task;
         jobs.CancelTypes(OpenJob, CloseJob, FollowJob, SlewJob, ParkJob, HomeJob, SyncJob);
         return drivers.RunAsync(Topic, async () =>
         {
-            if (!IsConnected || nina.Dome.GetDevice() is not IDome dome) return Devices.NotConnected(Topic);
-            Task stopping = StopAllAsync(dome);
-            Task following = nina.Dome.DisableFollowing(CancellationToken.None);
-            await stopping.ConfigureAwait(false);
-            // Off at once; NINA only waits until its next look at the dome
-            if (following.IsFaulted) await following.ConfigureAwait(false);
-            return Devices.Done;
+            try
+            {
+                if (!IsConnected || nina.Dome.GetDevice() is not IDome dome) return Devices.NotConnected(Topic);
+                Task stopping = StopAllAsync(dome);
+                Task following = nina.Dome.DisableFollowing(CancellationToken.None);
+                await stopping.ConfigureAwait(false);
+                // Off at once; NINA only waits until its next look at the dome
+                if (following.IsFaulted) await following.ConfigureAwait(false);
+                return Devices.Done;
+            }
+            finally
+            {
+                lock (gate) lastStopReturned = Stopwatch.GetTimestamp();
+                returned.SetResult();
+            }
         }, urgent: true);
     }
 

@@ -13,8 +13,9 @@ internal enum DomeIntent
     Cancel
 }
 
-/// <param name="OpenJob">Whether the plugin is at it, also if NINA does not see anything move yet. The same for the others.</param>
-internal readonly record struct DomeSituation(bool HasShutter, ShutterState Shutter, bool OpenJob, bool CloseJob, bool ParkJob);
+/// <param name="CloseJob">Whether the plugin is at it, also if NINA does not see anything move yet. The same for <paramref name="ParkJob"/>.</param>
+/// <param name="CloseSent">Whether that closing has been sent. Before, a shutter that says it is closed may just have begun to open.</param>
+internal readonly record struct DomeSituation(bool HasShutter, ShutterState Shutter, bool CloseJob, bool CloseSent, bool ParkJob);
 
 /// <summary>
 /// What may happen to a dome now. Whatever ends a slew sends an ASCOM dome <c>AbortSlew</c>, which stops its shutter as well,
@@ -31,13 +32,13 @@ internal static class DomeInterlock
     public static string Refuses(DomeIntent intent, DomeSituation now)
     {
         // Once it is closed the job only waits for the settle time of the profile
-        bool closes = (now.CloseJob && now.Shutter != ShutterState.ShutterClosed) || now.Shutter == ShutterState.ShutterClosing;
+        bool closes = (now.CloseJob && !(now.CloseSent && now.Shutter == ShutterState.ShutterClosed)) || now.Shutter == ShutterState.ShutterClosing;
         // NINA closes the shutter of an ASCOM dome at the end of parking, and drivers of INDI can be set to do so
         bool closesOrWill = closes || (now.ParkJob && now.HasShutter);
         return intent switch
         {
-            // It would end the opening, and with it the closing somebody else has begun
-            DomeIntent.Close => now.OpenJob && now.Shutter == ShutterState.ShutterClosing ? ShutterClosing : null,
+            // Also if it ends an opening and with that a closing somebody else has begun: it is sent when nothing moves any more
+            DomeIntent.Close => null,
             DomeIntent.Open or DomeIntent.Turn => closes ? ShutterClosing : null,
             DomeIntent.FollowOn when !closesOrWill => now.HasShutter && now.Shutter != ShutterState.ShutterOpen ? ShutterNotOpen : null,
             _ => closesOrWill ? ShutterClosing : null
