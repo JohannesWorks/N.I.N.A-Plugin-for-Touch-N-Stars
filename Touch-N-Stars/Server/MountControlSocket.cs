@@ -76,7 +76,9 @@ public class MountControlSocket : WebSocketModule
             response = Error(ex.Message);
         }
 
-        await context.WebSocket.SendAsync(Encoding.GetBytes(JsonSerializer.Serialize(response)), true);
+        // Not WebSocket.SendAsync: it throws once the client is gone, for example when the app is closed during a
+        // press, and EmbedIO rethrows that outside any handler, which ends the whole NINA or PINS process.
+        await SendAsync(context, JsonSerializer.Serialize(response));
     }
 
     /// <summary>

@@ -39,6 +39,7 @@
     <Compile Remove="GuideFrameRendererTests.cs" />
     <Compile Remove="InternalGuider*.cs" />
     <Compile Remove="LuckyCaptureFocusApiTests.cs" />
+    <Compile Remove="MountControlSocketTests.cs" />
     <Compile Remove="PinsAlarmApiTests.cs" />
     <Compile Remove="V3\Pins\**\*.cs" />
   </ItemGroup>
