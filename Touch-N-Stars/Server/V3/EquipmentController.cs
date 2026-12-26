@@ -43,7 +43,9 @@ internal sealed record SettingRequest : CommandRequest
 public sealed class EquipmentController : CommandController
 {
     /// <summary>Known everywhere, but not available on every rig.</summary>
-    private const string GuideCamera = "guidecamera";
+    internal const string GuideCamera = "guidecamera";
+
+    internal static readonly CommandResult NoGuideCamera = CommandResult.Failed(501, $"{GuideCamera}.notAvailable", "NINA has no second camera");
 
     private readonly Connections connections;
     private readonly DriverExtras extras;
@@ -78,6 +80,11 @@ public sealed class EquipmentController : CommandController
     public async Task ReadSettings(string topic)
     {
         if (!DriverExtras.HasSettings(topic)) throw HttpException.NotFound();
+        if (IsMissing(topic, out Task answer))
+        {
+            await answer;
+            return;
+        }
         await V3Http.SendResult(HttpContext, await extras.ReadAsync(topic, devices[topic]));
     }
 
@@ -85,6 +92,7 @@ public sealed class EquipmentController : CommandController
     public Task WriteSetting(string topic)
     {
         if (!DriverExtras.HasSettings(topic)) throw HttpException.NotFound();
+        if (IsMissing(topic, out Task answer)) return answer;
         return Run<SettingRequest>(request => extras.WriteAsync(topic, devices[topic], request.Name, request.Value));
     }
 
@@ -93,7 +101,7 @@ public sealed class EquipmentController : CommandController
         answer = null;
         if (connections.Has(topic)) return false;
         if (topic != GuideCamera) throw HttpException.NotFound();
-        answer = V3Http.SendResult(HttpContext, CommandResult.Failed(501, $"{topic}.notAvailable", "NINA has no second camera"));
+        answer = V3Http.SendResult(HttpContext, NoGuideCamera);
         return true;
     }
 }

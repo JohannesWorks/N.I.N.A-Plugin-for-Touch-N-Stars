@@ -56,5 +56,6 @@ internal sealed class OtherUsers(Func<RigDevices, string> busyReason, Func<bool>
         if (Reason(devices) is { } reason) throw new JobFailedException($"{topic}.busy", reason);
     }
 
-    private string Reason(RigDevices devices) => isFocusing() ? "An autofocus is running" : busyReason(devices);
+    /// <remarks>The guide camera is the one device an autofocus has nothing to do with.</remarks>
+    private string Reason(RigDevices devices) => devices != RigDevices.GuideCamera && isFocusing() ? "An autofocus is running" : busyReason(devices);
 }

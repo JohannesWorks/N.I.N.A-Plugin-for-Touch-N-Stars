@@ -52,8 +52,7 @@ internal sealed record CameraTopic
     public bool AtTargetTemp { get; init; }
 
     /// <summary>
-    /// A cooling or warming ramp is running. Only PINS can tell, through the mediator (CameraInfo has a field of that
-    /// name there, but nothing sets it); null and therefore left out on NINA.
+    /// A cooling or warming ramp is running. Not from CameraInfo, which has a field of that name on PINS that nothing sets.
     /// </summary>
     public bool? TempChangeRunning { get; init; }
 

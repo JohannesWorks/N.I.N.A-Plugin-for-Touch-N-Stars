@@ -87,6 +87,13 @@ internal sealed class FakeConnection
     public FakeCommand ClearGraphCommand { get; } = new();
     public GuideStepsHistory GuideStepsHistory { get; } = new(100, GuiderScaleEnum.ARCSECONDS, 4);
 
+    // Of the camera
+    public FakeCommand CancelCoolCamCommand { get; } = new();
+    public bool TempChangeRunning { get; set; }
+    public double CoolingDuration { get; set; } = 10;
+    public double WarmingDuration { get; set; } = -1;
+    public ICamera? Cam { get; set; }
+
     public List<IDevice> Listed { get; } = [new FakeDriver("No_Device"), new FakeDriver("Simulator"), new FakeDriver("Other")];
     public IDevice? Selected { get; set; }
 

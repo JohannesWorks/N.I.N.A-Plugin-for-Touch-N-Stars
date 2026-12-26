@@ -42,6 +42,10 @@ internal sealed class V3Server : IDisposable
     private readonly FlatDeviceCommands flatDevice;
     private readonly FlatsCommands flats;
     private readonly GuiderCommands guider;
+    private readonly ImageCommands images;
+
+    /// <summary>The camera and, where there is one, the guide camera, by topic.</summary>
+    private readonly Dictionary<string, CameraSlot> cameras;
 
     /// <summary>The connected device of the topics whose driver has more than NINA knows, null while there is none.</summary>
     private readonly Dictionary<string, Func<IDevice>> drivers;
@@ -76,10 +80,27 @@ internal sealed class V3Server : IDisposable
 
         busyReason ??= BusyReason;
         var calls = new DriverCalls(logWarning);
-        var autofocus = new AutofocusStarter(nina, work.OfType<AutofocusSource>().Single());
+        bool IsSequenceRunning() => NinaViewModel.IsAnySequenceRunning(nina.Sequence);
+        var autofocus = new AutofocusStarter(nina, work.OfType<AutofocusSource>().Single(), new CameraBlock("camera", nina.Camera, IsSequenceRunning));
         var others = new OtherUsers(busyReason, () => autofocus.IsRunning);
         connections = new Connections(CreateConnections(nina), jobs, ninaLog);
-        extras = new DriverExtras(calls, jobs, others);
+        ImagesSource imagesSource = work.OfType<ImagesSource>().Single();
+        var solver = new PictureSolver(nina);
+        images = new ImageCommands(imagesSource, new PictureRenderer(nina), solver, jobs, logWarning);
+        cameras = new Dictionary<string, CameraSlot> { ["camera"] = CreateCamera("camera", RigDevices.Camera, nina.Camera, IsSequenceRunning) };
+        // The sequences have nothing to do with it
+        if (V3Platform.GuideCamera(nina) is { } guideCamera)
+        {
+            cameras["guidecamera"] = CreateCamera("guidecamera", RigDevices.GuideCamera, guideCamera, () => false);
+        }
+        extras = new DriverExtras(calls, jobs, topic => topic switch
+        {
+            "focuser" => others.Refuse(topic, RigDevices.Focuser),
+            "filterwheel" => others.Refuse(topic, RigDevices.FilterWheel),
+            "flatdevice" => others.Refuse(topic, RigDevices.FlatPanel),
+            "rotator" => others.Refuse(topic, RigDevices.None),
+            _ => cameras[topic].Commands.RefuseChange()
+        });
         filterWheel = new FilterWheelCommands(nina, jobs, others);
         focuser = new FocuserCommands(nina, jobs, calls, autofocus, others);
         rotator = new RotatorCommands(nina, jobs, calls, others);
@@ -94,12 +115,23 @@ internal sealed class V3Server : IDisposable
             ["filterwheel"] = () => Connected(nina.FilterWheel),
             ["focuser"] = () => Connected(nina.Focuser),
             ["rotator"] = () => Connected(nina.Rotator),
-            ["flatdevice"] = () => Connected(nina.FlatDevice)
+            ["flatdevice"] = () => Connected(nina.FlatDevice),
+            ["camera"] = () => Connected(nina.Camera)
         };
+        if (V3Platform.GuideCamera(nina) is { } second) drivers["guidecamera"] = () => Connected(second);
+
+        CameraSlot CreateCamera(string topic, RigDevices device, ICameraMediator camera, Func<bool> isSequenceRunning)
+        {
+            var block = new CameraBlock(topic, camera, isSequenceRunning);
+            return new CameraSlot(
+                new CameraCommands(topic, device, camera, block, nina, jobs, calls, others),
+                new CaptureCommands(topic, device, camera, block, nina, jobs, calls, others, imagesSource, solver));
+        }
     }
 
-    /// <summary>The opening of the cover is a job of this contract, and those keep out of each other's way by themselves.</summary>
-    internal static string BusyReason(RigDevices devices) => ImagingActivity.BusyReason(devices, ActivityNames.Sequence, ActivityNames.CoverOpening);
+    /// <summary>A capture and the opening of the cover are jobs of this contract, and those keep out of each other's way by themselves.</summary>
+    internal static string BusyReason(RigDevices devices) => 
+        ImagingActivity.BusyReason(devices, ActivityNames.Sequence, ActivityNames.Capture, ActivityNames.CoverOpening);
 
     private static IDevice Connected<THandler, TConsumer, TInfo>(IDeviceMediator<THandler, TConsumer, TInfo> mediator)
         where THandler : IDeviceVM<TInfo>
@@ -166,7 +198,7 @@ internal sealed class V3Server : IDisposable
             new PollingSource("sequence", () => Task.FromResult<object>(sequence.Read()), state, logWarning, time),
             new AutofocusSource(nina.Focuser, autofocus, state, logWarning, time),
             new PollingSource("flats", () => Task.FromResult(FlatWizardService.GetStatus()), state, logWarning, time),
-            new ImagesSource(nina.ImageSaveMediator, nina.ImageHistory, state, logWarning, time)
+            new ImagesSource(nina.ImageSaveMediator, nina.Imaging, nina.ImageHistory, state, logWarning, time)
         ];
     }
 
@@ -186,6 +218,8 @@ internal sealed class V3Server : IDisposable
             .Add(() => new FlatPanelController(flatDevice, requests))
             .Add(() => new FlatsController(flats, requests))
             .Add(() => new GuiderController(guider, requests))
+            .Add(() => new ImagesController(images, requests))
+            .Add(() => new CameraController(cameras, requests))
             .Add(() => new EquipmentController(connections, extras, drivers, requests)))
         .WithModule(new EventSocketGuard("/ws/events"))
         .WithModule(new EventSocket("/ws/events", state)

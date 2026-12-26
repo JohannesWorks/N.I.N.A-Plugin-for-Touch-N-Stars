@@ -57,9 +57,18 @@ internal sealed class DriverCalls(Action<string> logWarning, TimeProvider time =
 }
 
 /// <summary>What only some drivers have, most of them of PINS. NINA has no interface for it, so it goes by the names.</summary>
-internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, OtherUsers others)
+/// <param name="refuseChange">Why a device must not be changed at this moment, by topic; null if it may.</param>
+internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, Func<string, CommandResult> refuseChange)
 {
     private sealed record Names(string[] ReadOnly, string[] Writable);
+
+    /// <summary>USB limit and readout modes have commands of their own, which also write the profile.</summary>
+    private static readonly Names Camera = new(
+        ["HasLowNoiseMode", "HasHighFullwell", "CanSetLEDLights", "MinBadPixelCorrectionThreshold", "MaxBadPixelCorrectionThreshold", "MaxFanSpeed", "MaxDewHeaterStrength"],
+        ["BinAverageEnabled", "LowNoiseMode", "HighFullwellMode", "BadPixelCorrection", "BadPixelCorrectionThreshold", "LEDLights", "FanSpeed", "TargetDewHeaterStrength"]);
+
+    /// <summary>These have nothing to do with the work of the device, so also while it works.</summary>
+    private static readonly string[] AtAnyTime = ["LEDLights", "FanSpeed", "TargetDewHeaterStrength"];
 
     /// <summary>Those the app shows. Not simply all: writing <c>Position</c> would move the device.</summary>
     private static readonly Dictionary<string, Names> Settings = new()
@@ -71,7 +80,9 @@ internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, OtherUsers ot
             ["BoardTemperature", "Counter", "State", "States", "Speeds", "HasTurboMode"],
             ["FilterWheelAlias", "Speed", "TurboMode", "Autorun"]),
         ["rotator"] = new([], ["Backlash"]),
-        ["flatdevice"] = new(["CurrentPositionAngle"], ["HeaterPower", "OpenPositionAngle", "ClosePositionAngle"])
+        ["flatdevice"] = new(["CurrentPositionAngle"], ["HeaterPower", "OpenPositionAngle", "ClosePositionAngle"]),
+        ["camera"] = Camera,
+        ["guidecamera"] = Camera
     };
 
     /// <summary>What a driver would only cut off or refuse without a word.</summary>
@@ -125,7 +136,9 @@ internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, OtherUsers ot
         {
             return CommandResult.Failed(400, "request.invalid", $"{name} has to be from {limits.Minimum} to {limits.Maximum}");
         }
-        return await Alone(topic, "setSetting", () => property.SetValue(device, converted)).ConfigureAwait(false);
+        if (!AtAnyTime.Contains(name)) return await Alone(topic, "setSetting", () => property.SetValue(device, converted)).ConfigureAwait(false);
+        property.SetValue(device, converted);
+        return Devices.Done;
     });
 
     /// <param name="whileMoving">Whether the driver may be asked for it while it works on something else.</param>
@@ -141,18 +154,10 @@ internal sealed class DriverExtras(DriverCalls drivers, Jobs jobs, OtherUsers ot
     /// <summary>Neither during a move or an autofocus nor the other way round.</summary>
     private Task<CommandResult> Alone(string topic, string command, Action call) => jobs.HoldAsync($"{topic}.{command}", topic, () =>
     {
-        if (others.Refuse(topic, DevicesOf(topic)) is { } refusal) return Task.FromResult(refusal);
+        if (refuseChange(topic) is { } refusal) return Task.FromResult(refusal);
         call();
         return Task.FromResult(Devices.Done);
     });
-
-    private static RigDevices DevicesOf(string topic) => topic switch
-    {
-        "focuser" => RigDevices.Focuser,
-        "filterwheel" => RigDevices.FilterWheel,
-        "flatdevice" => RigDevices.FlatPanel,
-        _ => RigDevices.None
-    };
 
     private static CommandResult NotSupported(string topic, string name) =>
         CommandResult.Failed(501, $"{topic}.notSupported", $"The driver has no {name}");

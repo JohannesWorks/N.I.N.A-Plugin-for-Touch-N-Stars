@@ -20,6 +20,7 @@ using NINA.Equipment.Equipment.MyTelescope;
 using NINA.Equipment.Equipment.MyWeatherData;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
+using NINA.Image.Interfaces;
 using NINA.Profile;
 using NINA.Profile.Interfaces;
 using NINA.WPF.Base.Interfaces;
@@ -114,6 +115,7 @@ internal sealed class FakeDevice<TMediator, TConsumer, TInfo> : IFakeDevice
 internal sealed class FakeImages
 {
     private event EventHandler<ImageSavedEventArgs>? ImageSaved;
+    private event Func<object, ImageSaveFailedEventArgs, Task>? ImageSaveFailed;
 
     public FakeImages() => Mediator = InterfaceFake.Create<IImageSaveMediator>((method, args) =>
     {
@@ -128,6 +130,9 @@ internal sealed class FakeImages
                 if (UnsubscribingFails) throw new InvalidOperationException("driver gone");
                 ImageSaved -= (EventHandler<ImageSavedEventArgs>)args![0]!;
                 return null;
+            case "add_ImageSaveFailed": ImageSaveFailed += (Func<object, ImageSaveFailedEventArgs, Task>)args![0]!; return null;
+            case "remove_ImageSaveFailed": ImageSaveFailed -= (Func<object, ImageSaveFailedEventArgs, Task>)args![0]!; return null;
+            case "Enqueue": return Enqueue?.Invoke((IImageData)args![0]!, (Task<IRenderedImage>)args[1]!);
             default: return null;
         }
     });
@@ -138,6 +143,10 @@ internal sealed class FakeImages
     public int Subscribers => ImageSaved?.GetInvocationList().Length ?? 0;
     public EventHandler<ImageSavedEventArgs>? Handler => ImageSaved;
     public void Save(ImageSavedEventArgs? image) => ImageSaved?.Invoke(this, image!);
+    public Task Fail(ImageSaveFailedEventArgs image) => ImageSaveFailed?.Invoke(this, image) ?? Task.CompletedTask;
+
+    /// <summary>What NINA does with a picture it is asked to save; it returns before the file is written.</summary>
+    public Func<IImageData, Task<IRenderedImage>, Task>? Enqueue { get; set; }
 }
 
 /// <summary>The autofocus of NINA, or of the plugin that has taken over.</summary>
@@ -210,6 +219,7 @@ internal sealed class FakeRig
         Profiles = new FakeProfiles(this);
         FilterSettings = Filters("L", "Ha");
         DomeSettings.RefuseUnsafeShutterMove = DomeSettings.RefuseUnsafeShutterOpenSansSafetyDevice = false;
+        TelescopeSettings.FocalLength = 480;
         Focuser.Driver = FocuserDriver.Focuser();
         Rotator.Driver = RotatorDriver.Rotator();
         FlatDevice.Driver = InterfaceFake.Create<IFlatDevice>((method, _) => method.Name == "get_CoverState" ? CoverOfDriver?.Invoke() ?? FlatDevice.Info.CoverState : null);
@@ -232,7 +242,7 @@ internal sealed class FakeRig
         [
             Camera.Mediator, Mount.Mediator, Focuser.Mediator, FilterWheel.Mediator, Rotator.Mediator, Dome.Mediator, Follower,
             Switch.Mediator, FlatDevice.Mediator, Weather.Mediator, SafetyMonitor.Mediator, Guider.Mediator, Profile, Images.Mediator,
-            Autofocus.Factory, Autofocus.Windows
+            Autofocus.Factory, Autofocus.Windows, Imaging.Mediator, Solver.Factory, Files.Factory
         ];
 #if PINS
         GuideCamera = new FakeCamera(handler => InterfaceFake.Create<IGuideCameraMediator>(handler), "Guide camera") { TempChangeRunning = false };
@@ -249,6 +259,13 @@ internal sealed class FakeRig
     public Mediators Mediators { get; }
 
     public FakeImages Images { get; } = new();
+    public FakeImaging Imaging { get; } = new();
+    public FakeSolver Solver { get; } = new();
+    public FakeFiles Files { get; } = new();
+    public IImageSettings ImageSettings => Profiles.Active.ImageSettings;
+    public ICameraSettings CameraSettings => Profiles.Active.CameraSettings;
+    public ITelescopeSettings TelescopeSettings => Profiles.Active.TelescopeSettings;
+    public IPlateSolveSettings PlateSolveSettings => Profiles.Active.PlateSolveSettings;
 
     public FakeMotionDevice FocuserDriver { get; } = new();
     public FakeMotionDevice RotatorDriver { get; } = new();

@@ -11,6 +11,8 @@ namespace TouchNStars.Server.V3.Domains;
 /// </summary>
 internal sealed class StoppableWork(string activity)
 {
+    /// <summary>With the main camera. NINA itself does not know of it, so the old addresses have to look here.</summary>
+    public static readonly StoppableWork Capture = new(ActivityNames.Capture);
     public static readonly StoppableWork CoverOpening = new(ActivityNames.CoverOpening);
     public static readonly StoppableWork GuidingStart = new(ActivityNames.GuidingStart);
 

@@ -254,7 +254,7 @@ public sealed class ConnectionApiTests : IAsyncLifetime
         foreach ((string method, string path) in new[]
         {
             ("GET", "toaster/devices"), ("POST", "toaster/connect"), ("POST", "toaster/rescan"), ("POST", "toaster/disconnect"),
-            ("GET", "camera/settings"), ("PUT", "dome/settings"), ("GET", "toaster/settings")
+            ("GET", "weather/settings"), ("PUT", "dome/settings"), ("GET", "toaster/settings")
         })
         {
             RigApi.AssertError(await api.Send(method, path), 404, "request.unknownAddress");

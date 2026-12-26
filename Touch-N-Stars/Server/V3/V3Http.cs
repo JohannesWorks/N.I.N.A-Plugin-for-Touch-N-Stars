@@ -27,6 +27,43 @@ internal static class V3Http
         return context.SendStringAsync(json, MimeType.Json, Utf8NoBom);
     }
 
+    /// <summary>For a picture that looks different with other settings of NINA: the browser keeps it, but asks each time.</summary>
+    public const string AskAgain = "private, no-cache";
+
+    /// <summary>For an address whose content is always the same.</summary>
+    public const string NeverChanges = "private, max-age=31536000, immutable";
+
+    /// <summary>Whether the client has the picture already. Then this is the answer.</summary>
+    public static bool HasAlready(IHttpContext context, string etag, string cacheControl)
+    {
+        if (context.Request.Headers.GetValues(HttpHeaderNames.IfNoneMatch)?.Any(known => known.Contains(etag)) != true) return false;
+        SetCaching(context, etag, cacheControl);
+        context.Response.StatusCode = 304;
+        return true;
+    }
+
+    public static async Task SendJpeg(IHttpContext context, byte[] image, string etag, string cacheControl)
+    {
+        SetCaching(context, etag, cacheControl);
+        context.Response.ContentType = "image/jpeg";
+        context.Response.ContentLength64 = image.Length;
+        await context.Response.OutputStream.WriteAsync(image);
+    }
+
+    private static void SetCaching(IHttpContext context, string etag, string cacheControl)
+    {
+        context.Response.Headers.Set(HttpHeaderNames.CacheControl, cacheControl);
+        context.Response.Headers.Set(HttpHeaderNames.ETag, etag);
+    }
+
+    /// <summary>A number of the address, null if it is not there.</summary>
+    public static int? Number(string value, string field, int minimum, int maximum)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        if (int.TryParse(value, out int number) && number >= minimum && number <= maximum) return number;
+        throw HttpException.BadRequest($"{field} has to be a whole number from {minimum} to {maximum}");
+    }
+
     /// <summary>The JSON body of a command.</summary>
     public static async Task<T> ReadBody<T>(IHttpContext context) where T : class
     {

@@ -47,7 +47,7 @@ internal sealed class RigApi : IAsyncDisposable
     private V3Server v3 = null!;
     private WebServer server = null!;
 
-    public FakeRig Rig { get; } = new();
+    public FakeRig Rig { get; private init; } = new();
     public FakeNinaLog Log { get; } = new();
     public FakeFlatRuns Flats { get; } = new();
 
@@ -59,9 +59,10 @@ internal sealed class RigApi : IAsyncDisposable
     public string Session { get; private set; } = "";
     public HttpClient Http => http;
 
-    public static async Task<RigApi> StartAsync()
+    /// <param name="rig">One that is already there, for a server that starts again.</param>
+    public static async Task<RigApi> StartAsync(FakeRig? rig = null)
     {
-        var api = new RigApi();
+        var api = new RigApi { Rig = rig ?? new FakeRig() };
         api.Rig.Camera.Info.IsExposing = false;
         api.http.BaseAddress = new Uri($"http://127.0.0.1:{TestPort.Free()}/");
         api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats);

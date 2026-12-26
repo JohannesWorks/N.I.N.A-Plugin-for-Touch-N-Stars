@@ -29,8 +29,18 @@ internal static class V3Platform
         ["manualSlewRate"] = true
     };
 
-    /// <summary>NINA keeps the flag in its view model and does not pass it on.</summary>
-    public static bool? TempChangeRunning(ICameraMediator camera) => null;
+    /// <summary>NINA keeps the flag in its view model and does not pass it on. Null if a version does not have it.</summary>
+    public static bool? TempChangeRunning(ICameraMediator camera)
+    {
+        try
+        {
+            return NinaViewModel.Value<bool>(camera, "TempChangeRunning");
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>As the ninaAPI for NINA has it.</summary>
     public static bool AtTargetTemp(CameraInfo info, bool? tempChangeRunning) => info.Temperature == info.TemperatureSetPoint;

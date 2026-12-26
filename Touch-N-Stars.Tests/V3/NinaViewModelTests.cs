@@ -15,7 +15,7 @@ public class NinaViewModelTests
 {
     private static readonly Dictionary<string, string[]> Used = new()
     {
-        ["Camera"] = [],
+        ["Camera"] = [nameof(FakeConnection.CancelCoolCamCommand)],
         ["Telescope"] = [],
         ["Focuser"] = [nameof(FakeConnection.HaltFocuserCommand)],
         ["FilterWheel"] = [],
@@ -27,7 +27,7 @@ public class NinaViewModelTests
         ["SafetyMonitor"] = [],
         ["Guider"] = [nameof(FakeConnection.ClearGraphCommand)],
 #if PINS
-        ["GuideCamera"] = []
+        ["GuideCamera"] = [nameof(FakeConnection.CancelCoolCamCommand)]
 #endif
     };
 
@@ -51,6 +51,14 @@ public class NinaViewModelTests
         {
             Type? property = viewModel.GetProperty(command)?.PropertyType;
             Assert.True(typeof(ICommand).IsAssignableFrom(property), $"{viewModel.Name}.{command} is {property?.Name ?? "missing"}");
+        }
+
+        if (kind.EndsWith("Camera"))
+        {
+            Assert.Equal(typeof(bool), viewModel.GetProperty(nameof(FakeConnection.TempChangeRunning))?.PropertyType);
+            Assert.Equal(typeof(double), viewModel.GetProperty(nameof(FakeConnection.CoolingDuration))?.PropertyType);
+            Assert.Equal(typeof(double), viewModel.GetProperty(nameof(FakeConnection.WarmingDuration))?.PropertyType);
+            Assert.Equal(typeof(NINA.Equipment.Interfaces.ICamera), viewModel.GetProperty(nameof(FakeConnection.Cam))?.PropertyType);
         }
 
         Type mediator = Assert.Single(types, type => type.Name == $"{kind}Mediator" && type.IsClass);
