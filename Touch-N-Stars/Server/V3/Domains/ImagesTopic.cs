@@ -116,7 +116,7 @@ internal sealed record SavedImage
     private static double? Finite(double? value) => value is { } number && double.IsFinite(number) ? number : null;
 
     /// <summary>NINA uses -1 for a value the camera does not have.</summary>
-    private static int? Known(int? value) => value >= 0 ? value : null;
+    public static int? Known(int? value) => value >= 0 ? value : null;
 }
 
 /// <summary>An image of this session with its file.</summary>

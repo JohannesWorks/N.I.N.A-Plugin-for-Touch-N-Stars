@@ -35,6 +35,8 @@ internal sealed record PictureStatistics
     public long MinOccurrences { get; init; }
     public int Max { get; init; }
     public long MaxOccurrences { get; init; }
+    public int? Gain { get; init; }
+    public int? Offset { get; init; }
     public IReadOnlyList<Bin> Histogram { get; init; }
 
     public static async Task<PictureStatistics> OfAsync(IImageData data)
@@ -54,6 +56,8 @@ internal sealed record PictureStatistics
             MinOccurrences = statistics.MinOccurrences,
             Max = statistics.Max,
             MaxOccurrences = statistics.MaxOccurrences,
+            Gain = SavedImage.Known(data.MetaData?.Camera?.Gain),
+            Offset = SavedImage.Known(data.MetaData?.Camera?.Offset),
             Histogram = statistics.Histogram?.Select(point => new Bin(point.X, point.Y)).ToArray()
         };
     }

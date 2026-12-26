@@ -26,6 +26,8 @@ internal static class FakePicture
         var metaData = new ImageMetaData();
         metaData.Camera.BinX = 2;
         metaData.Camera.PixelSize = 3.75;
+        metaData.Camera.Gain = 100;
+        metaData.Camera.Offset = 0;
         metaData.Image.ImageType = "SNAPSHOT";
         return new BaseImageData(pixels, width, height, 16, isBayered, metaData, null, Detection, null);
     }

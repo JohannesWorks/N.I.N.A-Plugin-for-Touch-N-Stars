@@ -23,7 +23,7 @@ using TouchNStars.Server.V3.Core;
 namespace TouchNStars.Server.V3.Domains;
 
 /// <summary>Where a picture was taken. Everything for the epoch J2000.</summary>
-/// <param name="RightAscension">Hours.</param>
+/// <param name="RightAscension">Degrees.</param>
 /// <param name="Declination">Degrees.</param>
 /// <param name="PositionAngle">Degrees, 0 to 360.</param>
 /// <param name="PixelScale">Arcseconds per pixel of the picture, binning included.</param>
@@ -85,7 +85,7 @@ internal sealed class PictureSolver(Mediators nina)
             {
                 throw new JobFailedException("images.solveFailed", "The plate solver has not found the position");
             }
-            return new SolveResult(center.RA, center.Dec, result.PositionAngle, result.Pixscale,
+            return new SolveResult(center.RADegrees, center.Dec, result.PositionAngle, result.Pixscale,
                 result.Radius > 0 && double.IsFinite(result.Radius) ? result.Radius : null, result.Flipped);
         }
         catch (Exception ex) when (ex is not (OperationCanceledException or JobFailedException))
