@@ -281,6 +281,31 @@ public class MountApiTests : IAsyncLifetime
         Assert.Equal("canceled", (string?)(await Ended(id))["state"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_answer_of_the_stop_waits_until_the_driver_has_returned(bool afterRestart)
+    {
+        TaskCompletionSource end = FakeMount.Endless;
+        mount.Travel = _ => end.Task;
+        await Under_way("slew");
+        if (afterRestart)
+        {
+            FakeRig rig = Rig;
+            await api.DisposeAsync();
+            api = await RigApi.StartAsync(rig, clock, jobsClock);
+        }
+        Task<(int Status, JsonNode Body)> stop = api.Post("mount/stop");
+        await PassUntil(() => Task.FromResult(mount.Movements.Contains("abort") && api.ManualSlew.Stopped.IsCompleted));
+        await Task.Delay(1500);
+        // The next movement would still be refused
+        Assert.False(stop.IsCompleted);
+        mount.Arrives = false;
+        end.SetResult();
+        Assert.Equal(200, (await Pass(stop)).Status);
+        Assert.False(StoppableWork.MountMove.IsRunning);
+    }
+
     [Fact]
     public async Task The_stop_button_of_the_socket_ends_a_job_too()
     {

@@ -37,8 +37,12 @@ async function stands() {
 let turn = 0;
 /** High in the sky, and far from where the mount is. In the epoch of J2000, half a degree from what the mount says at most. */
 function target() {
-  const away = [-30, 30, -45, 45][turn++ % 4];
-  return { rightAscension: Math.round(((mount().SiderealTime * 15 + away + 360) % 360) * 1000) / 1000, declination: mount().SiteLatitude > 30 ? 50 : 10 };
+  const now = { ra: mount().RightAscension * 15, dec: mount().Declination };
+  for (;;) {
+    const away = [-30, 30, -45, 45][turn++ % 4];
+    const goal = { rightAscension: Math.round(((mount().SiderealTime * 15 + away + 360) % 360) * 1000) / 1000, declination: mount().SiteLatitude > 30 ? 50 : 10 };
+    if (distance({ ra: goal.rightAscension, dec: goal.declination }, now) > 25) return goal;
+  }
 }
 const near = (goal, place) => distance({ ra: goal.rightAscension, dec: goal.declination }, place) < 1;
 const slew = (goal, more = {}) => post('mount/slew', { ...goal, center: false, ...more });
