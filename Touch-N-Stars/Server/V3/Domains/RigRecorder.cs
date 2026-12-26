@@ -167,8 +167,10 @@ internal sealed class RigRecorder : ITopicSource, ITelescopeConsumer, IFocuserCo
         if (nina.Telescope is { } mount)
         {
             Func<object, EventArgs, Task> parked = On("MOUNT-PARKED"), unparked = On("MOUNT-UNPARKED");
-            Func<object, BeforeMeridianFlipEventArgs, Task> beforeFlip = On("MOUNT-BEFORE-FLIP");
-            Func<object, AfterMeridianFlipEventArgs, Task> afterFlip = On("MOUNT-AFTER-FLIP");
+            // Wrapped, not assigned: a handler of another delegate type makes every later subscription of another plugin fail
+            Func<object, EventArgs, Task> before = On("MOUNT-BEFORE-FLIP"), after = On("MOUNT-AFTER-FLIP");
+            Func<object, BeforeMeridianFlipEventArgs, Task> beforeFlip = (sender, e) => before(sender, e);
+            Func<object, AfterMeridianFlipEventArgs, Task> afterFlip = (sender, e) => after(sender, e);
             all.Add(new(() => mount.Parked += parked, () => mount.Parked -= parked));
             all.Add(new(() => mount.Unparked += unparked, () => mount.Unparked -= unparked));
             all.Add(new(() => mount.BeforeMeridianFlip += beforeFlip, () => mount.BeforeMeridianFlip -= beforeFlip));

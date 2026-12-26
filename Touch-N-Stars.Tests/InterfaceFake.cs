@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -14,8 +15,19 @@ public class InterfaceFake : DispatchProxy
 
     public static void SetViewModel(object mediator, object? viewModel) => ((InterfaceFake)mediator).handler = viewModel;
 
+    private readonly List<string> events = new();
+
+    /// <summary>The events somebody has subscribed to, in that order.</summary>
+    public static IReadOnlyList<string> EventsOf(object fake) => ((InterfaceFake)fake).events;
+
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
+        // C# lets a handler of a compatible type through, but then the next plugin that subscribes gets this error
+        if (targetMethod!.Name.StartsWith("add_") && args![0] is Delegate added && added.GetType() != targetMethod.GetParameters()[0].ParameterType)
+        {
+            throw new ArgumentException($"{targetMethod.Name}: delegates must be of the same type");
+        }
+        if (targetMethod.Name.StartsWith("add_")) lock (events) events.Add(targetMethod.Name["add_".Length..]);
         object? result = Handler?.Invoke(targetMethod!, args);
         return result ?? DefaultFor(targetMethod!.ReturnType);
     }

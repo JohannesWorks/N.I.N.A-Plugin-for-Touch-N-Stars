@@ -33,6 +33,16 @@ public sealed class RigRecorderTests
         Assert.Empty(warnings);
     }
 
+    /// <summary>A handler of another type is accepted by NINA, and then the ninaAPI cannot subscribe and is not loaded.</summary>
+    [Fact]
+    public void Every_event_of_the_mount_gets_a_handler_of_its_own_type()
+    {
+        using var recorder = new RigRecorder(rig.Mediators, log, warnings.Add, time);
+        recorder.Start();
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(["Connected", "Disconnected", "Parked", "Unparked", "BeforeMeridianFlip", "AfterMeridianFlip", "Slewed"], InterfaceFake.EventsOf(rig.Mount.Mediator));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
