@@ -20,7 +20,11 @@ internal static class V3Platform
         ["guideCamera"] = false,
         // NINA shows both itself, without a way for plugins to read them
         ["messages"] = false,
-        ["progress"] = false
+        ["progress"] = false,
+        // /api/nina and /ws/nina, /ws/mount, and whether a move there names its rate
+        ["ninaApi"] = true,
+        ["manualSlew"] = true,
+        ["manualSlewRate"] = true
     };
 
     /// <summary>NINA keeps the flag in its view model and does not pass it on.</summary>
@@ -36,6 +40,8 @@ internal static class V3Platform
 
     /// <summary>What the application itself reports, apart from the dialogs.</summary>
     public static IEnumerable<ITopicSource> ApplicationSources(LiveState state, Action<string> logWarning) => [];
+
+    public static ISlewableMount CreateSlewableMount(Mediators nina) => new MediatorMount(nina.Telescope);
 
     public static IDialogHost CreateDialogHost(Action<string> logWarning) => new DialogHost(
         Application.Current?.Dispatcher,
