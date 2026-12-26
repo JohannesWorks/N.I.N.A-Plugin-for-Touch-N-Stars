@@ -46,10 +46,24 @@ public sealed class WorkTopicTests : IDisposable
 
     private ImagesSource Images(IImageHistoryVM? vm = null)
     {
-        var images = new ImagesSource(rig.Images.Mediator, vm ?? InterfaceFake.Create<IImageHistoryVM>((m, _) =>
+        var images = new ImagesSource(rig.Images.Mediator, rig.Imaging.Mediator, vm ?? InterfaceFake.Create<IImageHistoryVM>((m, _) =>
             m.Name == "get_ObservableImageHistory" ? new AsyncObservableCollection<ImageHistoryPoint>(history) : null), state, log.Add, time);
         source = images;
         return images;
+    }
+
+    [Fact]
+    public async Task A_picture_that_is_never_saved_is_forgotten_after_a_while()
+    {
+        rig.Images.Enqueue = (_, _) => Task.CompletedTask;
+        ImagesSource images = Images();
+        var saving = (System.Collections.ICollection)typeof(ImagesSource)
+            .GetField("saving", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(images)!;
+        Task<SaveResult> outcome = await images.SaveAsync(FakePicture.Create(), Task.FromResult<IRenderedImage>(null!), new Progress<NINA.Core.Model.ApplicationStatus>(), default);
+        Assert.Single(saving);
+        time.Advance(TimeSpan.FromMinutes(11));
+        await Assert.ThrowsAsync<TimeoutException>(() => outcome);
+        Assert.Empty(saving);
     }
 
     private JsonNode Topics(bool advance = true)
@@ -223,8 +237,21 @@ public sealed class WorkTopicTests : IDisposable
         rig.Images.HasHandler = true;
         ContractFixtures.AssertMatches("topics/images.none.json", Topic("images"));
         Topics();
-        Assert.Equal(1, rig.Images.Subscribers);
+        Assert.Equal((1, 1), (rig.Images.Subscribers, rig.Imaging.Subscribers));
         ContractFixtures.AssertMatches("topics/images.error.json", ContractJson.Serialize(TopicError.ReadFailed("images", "driver gone")));
+    }
+
+    [Fact]
+    public void What_NINA_already_has_is_not_heard_twice_while_the_rest_is_missing()
+    {
+        rig.Imaging.HasHandler = false;
+        Images().Start();
+        for (int i = 0; i < 3; i++) Assert.Equal("images.readFailed", (string)Topics()["images"]!["error"]!["code"]!);
+        rig.Imaging.HasHandler = true;
+        Topics();
+        Assert.Equal((1, 1), (rig.Images.Subscribers, rig.Imaging.Subscribers));
+        rig.Images.Save(Image());
+        Assert.Equal(1, (int)Topics()["images"]!["count"]!);
     }
 
     [Theory]
@@ -335,7 +362,7 @@ public sealed class WorkTopicTests : IDisposable
 
     private List<ITopicSource> StartAll(ISequenceMediator sequencer)
     {
-        var nina = MediatorsScope.Create(rig.Focuser.Mediator, rig.Images.Mediator, sequencer);
+        var nina = MediatorsScope.Create(rig.Focuser.Mediator, rig.Images.Mediator, rig.Imaging.Mediator, sequencer);
         List<ITopicSource> all = V3Server.CreateWorkSources(nina, new AutofocusHost(nina, "no such folder"), state, log.Add, time);
         all.ForEach(s => s.Start());
         return all;

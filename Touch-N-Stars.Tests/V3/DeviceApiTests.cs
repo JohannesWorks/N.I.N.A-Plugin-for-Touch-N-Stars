@@ -86,7 +86,11 @@ public sealed class DeviceApiTests : IAsyncLifetime
     }
 
     public static IEnumerable<object[]> Commands => Directory.GetFiles(ContractFixtures.Path("commands"), "*.json")
-        .Select(file => System.IO.Path.GetFileNameWithoutExtension(file)).Where(name => !name.StartsWith("dialogs.")).Select(name => new object[] { name });
+        .Select(file => System.IO.Path.GetFileNameWithoutExtension(file)).Where(IsTestedHere).Select(name => new object[] { name });
+
+    /// <summary>Areas with tests of their own send their commands there.</summary>
+    private static bool IsTestedHere(string name) => name.Split('.')[0] is "filterwheel" or "focuser" or "rotator" or "dome" or "switch" or "jobs"
+        || name is "camera.connect" or "camera.connectChosen" or "camera.devices" or "camera.disconnect" or "camera.rescan";
 
     /// <summary>Whatever the contract shows is sent as it is, to a rig on which it works.</summary>
     [Theory]

@@ -74,6 +74,9 @@ internal sealed record JobPlan(string Type, IReadOnlyCollection<string> Uses, Fu
     /// </summary>
     public Func<CommandResult> RefuseCancel { get; init; }
 
+    /// <summary>When the time is up only the job ends, and the work goes on without it. Whoever cancels it still ends both.</summary>
+    public bool GoesOnAfterTimeout { get; init; }
+
     /// <summary>How long the work may take to end after it was canceled before the job ends without it.</summary>
     public TimeSpan CancelGrace { get; init; } = Jobs.CancelGrace;
 
@@ -317,7 +320,7 @@ internal sealed class Jobs(LiveState state, Action<string> logWarning, TimeProvi
     /// <summary>The clients are told in any case. Work that must not be stopped just now goes on without them.</summary>
     private void TimeIsUp(Job job)
     {
-        bool mayStop = job.Plan.RefuseCancel?.Invoke() == null;
+        bool mayStop = !job.Plan.GoesOnAfterTimeout && job.Plan.RefuseCancel?.Invoke() == null;
         if (TryMarkStopped(job, Stop.TimedOut) && mayStop) _ = CancelAsync(job);
     }
 

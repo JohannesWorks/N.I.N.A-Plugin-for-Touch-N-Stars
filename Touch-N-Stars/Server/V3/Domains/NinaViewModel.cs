@@ -30,6 +30,14 @@ internal static class NinaViewModel
             ?? throw new InvalidOperationException($"{viewModel.GetType().Name} has no {name} in this version of NINA");
     }
 
+    public static T Value<T>(object mediator, string name) where T : struct
+    {
+        object viewModel = Of(mediator);
+        return viewModel.GetType().GetProperty(name)?.GetValue(viewModel) is T value
+            ? value
+            : throw new InvalidOperationException($"{viewModel.GetType().Name} has no {name} in this version of NINA");
+    }
+
     public static void Execute(object mediator, string command, object parameter = null) =>
         Property<ICommand>(mediator, command).Execute(parameter);
 
@@ -45,6 +53,9 @@ internal static class NinaViewModel
             return false;
         }
     }
+
+    public static bool IsAnySequenceRunning(ISequenceMediator mediator) =>
+        mediator?.IsAdvancedSequenceRunning() == true || IsSimpleSequenceRunning(mediator);
 
     /// <summary>The mediator only tells it of the advanced one.</summary>
     public static bool IsSimpleSequenceRunning(ISequenceMediator mediator)

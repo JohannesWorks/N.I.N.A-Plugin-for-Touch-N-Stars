@@ -83,6 +83,13 @@ internal sealed class FakeConnection
     public FakeCommand FindHomeCommand { get; } = new();
     public FakeCommand ParkCommand { get; } = new();
 
+    // Of the camera
+    public FakeCommand CancelCoolCamCommand { get; } = new();
+    public bool TempChangeRunning { get; set; }
+    public double CoolingDuration { get; set; } = 10;
+    public double WarmingDuration { get; set; } = -1;
+    public ICamera? Cam { get; set; }
+
     public List<IDevice> Listed { get; } = [new FakeDriver("No_Device"), new FakeDriver("Simulator"), new FakeDriver("Other")];
     public IDevice? Selected { get; set; }
 

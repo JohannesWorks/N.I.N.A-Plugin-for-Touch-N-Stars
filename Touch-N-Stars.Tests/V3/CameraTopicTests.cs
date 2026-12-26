@@ -28,7 +28,7 @@ internal sealed class FakeCamera : IFakeDevice
     public FakeCamera(Func<Func<MethodInfo, object?[]?, object?>, ICameraMediator> create, string? name = null)
     {
         this.name = name;
-        Connection = new FakeConnection(this);
+        Connection = new FakeConnection(this) { TempChangeRunning = true };
         Mediator = create((method, args) =>
         {
             switch (method.Name)
@@ -59,7 +59,8 @@ internal sealed class FakeCamera : IFakeDevice
                     if (CaptureBlock == args![0]) CaptureBlock = null;
                     return null;
                 case "IsFreeToCapture": return CaptureBlock == null || CaptureBlock == args![0];
-                default: return Connection.Answer(method);
+                case "GetDevice": return Driver;
+                default: return Connection.Answer(method) ?? Command?.Invoke(method, args);
             }
         });
         InterfaceFake.SetViewModel(Mediator, Connection);
@@ -71,9 +72,16 @@ internal sealed class FakeCamera : IFakeDevice
     public CameraInfo Info { get; set; } = Disconnected();
     public double TargetTemp { get; set; } = -10;
 
+    /// <summary>What NINA does when it is told to do something with the camera.</summary>
+    public Func<MethodInfo, object?[]?, object?>? Command { get; set; }
+
+    /// <summary>The camera NINA is connected to.</summary>
+    public NINA.Equipment.Interfaces.IDevice? Driver { get; set; }
+
     /// <summary>Whoever takes pictures and keeps everybody else from it.</summary>
     public object? CaptureBlock { get; set; }
-    public bool TempChangeRunning { get; set; } = true;
+    /// <summary>PINS reads it from the mediator, NINA has it only in the view model.</summary>
+    public bool TempChangeRunning { get => Connection.TempChangeRunning; set => Connection.TempChangeRunning = value; }
     public int TempChangeRunningReads { get; private set; }
     public bool ReadFails { get; set; }
     public bool RegisterFails { get; set; }
@@ -210,13 +218,12 @@ public class CameraTopicTests
         CameraTopic topic = CameraTopic.From(info, new FakeCamera { TempChangeRunning = tempChangeRunning }.Mediator);
 #if PINS
         Assert.Equal(onPins, topic.AtTargetTemp);
-        Assert.Equal(tempChangeRunning, topic.TempChangeRunning);
         _ = onNina;
 #else
         Assert.Equal(onNina, topic.AtTargetTemp);
-        Assert.Null(topic.TempChangeRunning);
         _ = onPins;
 #endif
+        Assert.Equal(tempChangeRunning, topic.TempChangeRunning);
     }
 
 #if PINS
@@ -236,11 +243,11 @@ public class CameraTopicTests
     {
         CameraInfo info = connected ? FakeCamera.Connected() : FakeCamera.Disconnected();
         JsonObject old = JsonSerializer.SerializeToNode(info, NinaApiOptions)!.AsObject();
-        // The ninaAPI adds these three itself, the last one on PINS only
+        // The ninaAPI adds these three itself, the last one on PINS only; here it is on NINA, too
         old["TargetTemp"] = -10.0;
+        old["TempChangeRunning"] = true;
 #if PINS
         old["AtTargetTemp"] = atTargetOnPins;
-        old["TempChangeRunning"] = true;
         _ = atTargetOnNina;
 #else
         old["AtTargetTemp"] = atTargetOnNina;

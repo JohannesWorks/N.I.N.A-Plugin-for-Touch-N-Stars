@@ -1,7 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
+using NINA.Core.Model;
+using NINA.Equipment.Interfaces.Mediator;
+using NINA.Image.ImageData;
+using NINA.Image.Interfaces;
 using NINA.WPF.Base.Interfaces.Mediator;
 using NINA.WPF.Base.Interfaces.ViewModel;
 using NINA.WPF.Base.Model;
@@ -12,7 +19,16 @@ namespace TouchNStars.Server.V3.Domains;
 /// <summary>The <c>images</c> topic.</summary>
 internal sealed record ImagesTopic(
     [property: JsonPropertyName("count")] long Count,
-    [property: JsonPropertyName("last")] SavedImage Last);
+    [property: JsonPropertyName("last")] SavedImage Last)
+{
+    /// <summary>What NINA has shown last, saved or not.</summary>
+    [JsonPropertyName("prepared")] public PreparedPicture Prepared { get; init; }
+
+    /// <summary>Goes up when an image was deleted or renamed. Null as long as none was.</summary>
+    [JsonPropertyName("revision")] public int? Revision { get; init; }
+}
+
+internal sealed record PreparedPicture([property: JsonPropertyName("id")] string Id, [property: JsonPropertyName("date")] DateTime Date);
 
 /// <summary>An image NINA has saved, in the topic and in the event <c>saved</c>. The fields of the ninaAPI, without NaN.</summary>
 internal sealed record SavedImage
@@ -103,31 +119,116 @@ internal sealed record SavedImage
     private static int? Known(int? value) => value >= 0 ? value : null;
 }
 
-/// <summary>Feeds the <c>images</c> topic and raises <c>saved</c> for every image.</summary>
+/// <summary>An image of this session with its file.</summary>
+internal sealed record SavedFile(string Id, SavedImage Info, string Path);
+
+/// <summary>What became of a picture NINA was asked to save.</summary>
+internal sealed record SaveResult(
+    [property: JsonPropertyName("number")] long Number,
+    [property: JsonPropertyName("filename")] string Filename);
+
+/// <summary>
+/// Feeds the <c>images</c> topic and raises <c>saved</c> for every image. Knows the images of this session and the pictures
+/// in memory.
+/// </summary>
 internal sealed class ImagesSource : ITopicSource
 {
     private const string Topic = "images";
 
+    /// <summary>NINA itself gives up writing after 5 minutes, but other plugins may work on the image before.</summary>
+    private static readonly TimeSpan SaveTimeout = TimeSpan.FromMinutes(10);
+
     private readonly IImageSaveMediator images;
+    private readonly IImagingMediator imaging;
     private readonly IImageHistoryVM history;
     private readonly LiveState state;
     private readonly Action<string> logWarning;
     private readonly TimeProvider time;
     private readonly PollingSource source;
     private readonly object gate = new();
+    private readonly List<SavedFile> saved = new();
+    private readonly Dictionary<ImageMetaData, TaskCompletionSource<SaveResult>> saving = new(ReferenceEqualityComparer.Instance);
     private ImagesTopic topic = new(0, null);
-    private bool subscribed;
+    private int subscribed;
     private bool lookedBack;
     private bool disposed;
 
-    public ImagesSource(IImageSaveMediator images, IImageHistoryVM history, LiveState state, Action<string> logWarning, TimeProvider time = null)
+    public ImagesSource(IImageSaveMediator images, IImagingMediator imaging, IImageHistoryVM history, LiveState state, Action<string> logWarning, TimeProvider time = null)
     {
         this.images = images;
+        this.imaging = imaging;
         this.history = history;
         this.state = state;
         this.logWarning = logWarning;
         this.time = time ?? TimeProvider.System;
         source = new PollingSource(Topic, Read, state, logWarning, time);
+        Pictures = new PictureStore(state.Session, this.time);
+    }
+
+    public PictureStore Pictures { get; }
+
+    /// <summary>Told of every saved image with the picture NINA shows of it, which may be null. Not on a thread NINA waits for.</summary>
+    public Action<SavedFile, BitmapSource> WhenSaved { get; set; }
+
+    /// <summary>The oldest first.</summary>
+    public SavedFile[] Saved
+    {
+        get
+        {
+            lock (gate) return saved.ToArray();
+        }
+    }
+
+    public SavedFile FindSaved(string id)
+    {
+        lock (gate) return saved.Find(file => file.Id == id);
+    }
+
+    /// <summary>Hands a picture to NINA to be saved.</summary>
+    /// <param name="prepared">NINA waits for it before it writes the file.</param>
+    /// <returns>Once NINA has taken it, with a task for the outcome.</returns>
+    public async Task<Task<SaveResult>> SaveAsync(
+        IImageData data, Task<IRenderedImage> prepared, IProgress<ApplicationStatus> progress, CancellationToken token)
+    {
+        var outcome = new TaskCompletionSource<SaveResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (gate) saving[data.MetaData] = outcome;
+        try
+        {
+            await images.Enqueue(data, prepared, progress, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (gate) saving.Remove(data.MetaData);
+            throw;
+        }
+        return WaitAsync();
+
+        async Task<SaveResult> WaitAsync()
+        {
+            try
+            {
+                return await outcome.Task.WaitAsync(SaveTimeout, time).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (gate) saving.Remove(data.MetaData);
+            }
+        }
+    }
+
+    /// <param name="file">Null once it was deleted.</param>
+    public void Replace(string id, SavedFile file)
+    {
+        lock (gate)
+        {
+            int index = saved.FindIndex(known => known.Id == id);
+            if (index < 0) return;
+            if (file == null) saved.RemoveAt(index);
+            else saved[index] = file;
+            // The last image stays the last one, also if its file is gone
+            SavedImage last = file != null && file.Info.Number == topic.Last?.Number ? file.Info : topic.Last;
+            topic = topic with { Last = last, Revision = (topic.Revision ?? 0) + 1 };
+        }
     }
 
     public void Start()
@@ -150,11 +251,18 @@ internal sealed class ImagesSource : ITopicSource
         {
             if (disposed) return;
             disposed = true;
-            if (!subscribed) return;
+            if (subscribed == 0) return;
         }
+        Unsubscribe(() => images.ImageSaved -= OnSaved);
+        Unsubscribe(() => images.ImageSaveFailed -= OnSaveFailed);
+        Unsubscribe(() => imaging.ImagePrepared -= OnPrepared);
+    }
+
+    private void Unsubscribe(Action leave)
+    {
         try
         {
-            images.ImageSaved -= OnSaved;
+            leave();
         }
         catch (Exception ex)
         {
@@ -166,9 +274,17 @@ internal sealed class ImagesSource : ITopicSource
     {
         lock (gate)
         {
-            if (subscribed || disposed) return;
-            images.ImageSaved += OnSaved;
-            subscribed = true;
+            if (disposed) return;
+            // Goes on where it failed the last time: NINA creates the two at different moments
+            for (; subscribed < 3; subscribed++)
+            {
+                switch (subscribed)
+                {
+                    case 0: images.ImageSaved += OnSaved; break;
+                    case 1: images.ImageSaveFailed += OnSaveFailed; break;
+                    case 2: imaging.ImagePrepared += OnPrepared; break;
+                }
+            }
         }
     }
 
@@ -214,13 +330,57 @@ internal sealed class ImagesSource : ITopicSource
                 if (disposed || e == null) return;
                 // Images are saved side by side; under the lock number and events have the same order
                 SavedImage image = SavedImage.From(e, topic.Count + 1, time.GetUtcNow().UtcDateTime);
-                topic = new ImagesTopic(topic.Count + 1, image);
+                topic = topic with { Count = topic.Count + 1, Last = image };
                 state.Raise(Topic, "saved", image);
+                var file = new SavedFile($"{state.Session}-{image.Number}", image, e.PathToImage?.LocalPath);
+                saved.Add(file);
+                if (e.MetaData != null && saving.Remove(e.MetaData, out var waiting)) waiting.SetResult(new SaveResult(topic.Count, image.Filename));
+                BitmapSource shown = e.Image;
+                _ = Task.Run(() => WhenSaved?.Invoke(file, shown));
             }
         }
         catch (Exception ex)
         {
             logWarning($"v3: a saved image could not be reported: {ex}");
+        }
+    }
+
+    /// <summary>NINA knows only the numbers of Windows.</summary>
+    private static bool IsFullOnLinux(Exception exception)
+    {
+        const int noSpaceLeft = 28;
+        while (exception is not (null or IOException)) exception = exception.InnerException;
+        return !OperatingSystem.IsWindows() && exception?.HResult == noSpaceLeft;
+    }
+
+    private Task OnSaveFailed(object sender, ImageSaveFailedEventArgs e)
+    {
+        lock (gate)
+        {
+            if (e?.MetaData != null && saving.Remove(e.MetaData, out var waiting))
+            {
+                waiting.SetException(new JobFailedException(
+                    $"{Topic}.{(e.IsDiskFull || IsFullOnLinux(e.Exception) ? "diskFull" : "saveFailed")}", e.Exception?.Message ?? "NINA could not save the image"));
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    private void OnPrepared(object sender, ImagePreparedEventArgs e)
+    {
+        try
+        {
+            if (e?.RenderedImage?.RawImageData is not { } data) return;
+            lock (gate)
+            {
+                if (disposed) return;
+                Picture picture = Pictures.AddPrepared(data);
+                topic = topic with { Prepared = new PreparedPicture(picture.Id, picture.Date) };
+            }
+        }
+        catch (Exception ex)
+        {
+            logWarning($"v3: a prepared image could not be reported: {ex}");
         }
     }
 }

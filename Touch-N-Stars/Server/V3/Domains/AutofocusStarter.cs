@@ -26,7 +26,7 @@ namespace TouchNStars.Server.V3.Domains;
 /// Runs an autofocus the way NINA's own button does: with the factory of NINA, which knows whether Hocus Focus has taken
 /// over, in a window that closes afterwards, and with a point in the image history. Taken from the ninaAPI by Christian Palm.
 /// </summary>
-internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source)
+internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source, CameraBlock camera)
 {
     private static readonly TimeSpan WindowStays = TimeSpan.FromSeconds(10);
 
@@ -57,15 +57,8 @@ internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source)
     /// <summary>One that is running, whoever started it.</summary>
     public bool IsRunning => IsActive || source.IsRunning;
 
-    /// <summary>Whether somebody takes pictures. A sequence may only be waiting, so with it the exposure alone counts.</summary>
-    public CommandResult CheckCamera()
-    {
-        if (nina.Camera.GetInfo()?.IsExposing == true) return Jobs.Busy("camera", "The camera is exposing");
-        return IsSequenceRunning || nina.Camera.IsFreeToCapture(this) ? null : Jobs.Busy("camera", "Something else in NINA takes pictures");
-    }
-
-    private bool IsSequenceRunning =>
-        nina.Sequence?.IsAdvancedSequenceRunning() == true || NinaViewModel.IsSimpleSequenceRunning(nina.Sequence);
+    /// <summary>Whether somebody takes pictures.</summary>
+    public CommandResult CheckCamera() => camera.Check();
 
     /// <summary>False if it ended without a result.</summary>
     public async Task<bool> RunAsync(JobContext job)
@@ -74,28 +67,13 @@ internal sealed class AutofocusStarter(Mediators nina, AutofocusSource source)
         Volatile.Write(ref current, cancellation);
         try
         {
-            TakeCamera();
+            camera.Take();
             return await FocusAsync(cancellation).ConfigureAwait(false);
         }
         finally
         {
-            nina.Camera.ReleaseCaptureBlock(this);
+            camera.Release();
             Volatile.Write(ref current, null);
-        }
-    }
-
-    /// <summary>Keeps NINA from taking pictures meanwhile, as its own button does. A running sequence has done so already.</summary>
-    private void TakeCamera()
-    {
-        if (IsSequenceRunning) return;
-        try
-        {
-            nina.Camera.RegisterCaptureBlock(this);
-        }
-        catch (Exception ex)
-        {
-            // Somebody was faster
-            throw new JobFailedException("camera.busy", ex.Message);
         }
     }
 

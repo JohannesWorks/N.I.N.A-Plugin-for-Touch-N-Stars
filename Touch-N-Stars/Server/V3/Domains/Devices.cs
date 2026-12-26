@@ -48,6 +48,7 @@ internal static class Devices
 internal sealed class OtherUsers(Func<RigDevices, string> busyReason, Func<bool> isFocusing)
 {
     /// <summary>The answer to a command that would disturb them, null if it may start.</summary>
+    /// <remarks>The guide camera is the one device an autofocus has nothing to do with.</remarks>
     public CommandResult Refuse(string topic, RigDevices devices) =>
-        (isFocusing() ? "An autofocus is running" : busyReason(devices)) is { } reason ? Jobs.Busy(topic, reason) : null;
+        (devices != RigDevices.GuideCamera && isFocusing() ? "An autofocus is running" : busyReason(devices)) is { } reason ? Jobs.Busy(topic, reason) : null;
 }

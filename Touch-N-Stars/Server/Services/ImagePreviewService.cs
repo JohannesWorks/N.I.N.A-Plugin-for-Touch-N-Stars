@@ -235,13 +235,15 @@ namespace TouchNStars.Server.Services {
             int CameraOffsetX,
             int CameraOffsetY) {
 
-            public static CaptureBayerSource Read() {
-                BayerPatternEnum profilePattern = TouchNStars.Mediators.Profile.ActiveProfile.CameraSettings.BayerPattern;
+            public static CaptureBayerSource Read() => Read(TouchNStars.Mediators);
+
+            public static CaptureBayerSource Read(Mediators nina) {
+                BayerPatternEnum profilePattern = nina.Profile.ActiveProfile.CameraSettings.BayerPattern;
                 if (profilePattern != BayerPatternEnum.Auto) {
                     return new CaptureBayerSource(profilePattern, false, SensorType.Monochrome, 0, 0);
                 }
 
-                var camera = TouchNStars.Mediators.Camera?.GetInfo();
+                var camera = nina.Camera?.GetInfo();
                 if (camera?.Connected != true) {
                     return new CaptureBayerSource(profilePattern, false, SensorType.Monochrome, 0, 0);
                 }
