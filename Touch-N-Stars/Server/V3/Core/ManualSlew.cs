@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace TouchNStars.Server.V3.Core;
 
@@ -167,6 +168,7 @@ internal sealed class ManualSlew : IDisposable
     private bool disposed;
     private string lastWarning;
     private SlewState reported = new(SlewPhase.Idle);
+    private TaskCompletionSource<ErrorInfo> stopped = Finished();
 
     /// <param name="startCall">Runs a call of the driver without waiting for it; by default on a new thread, because the
     /// thread pool may be exhausted just when the mount has to stop.</param>
@@ -186,11 +188,42 @@ internal sealed class ManualSlew : IDisposable
     /// <summary>Raised under the lock when the mount may still move although it was to stop.</summary>
     public event Action<ErrorInfo> StopFailed;
 
+    /// <summary>Raised under the lock with every <see cref="Stop"/>, once its abort is on its way: whoever moves the mount has to give up.</summary>
+    public event Action StopRequested;
+
+    /// <summary>Whether a command moves the mount, also between two of its movements. A press is refused then. Asked under the lock.</summary>
+    public Func<bool> IsTaken { get; set; } = () => false;
+
     public SlewState State
     {
         get
         {
             lock (gate) return reported;
+        }
+    }
+
+    /// <summary>
+    /// Ends when the mount stands after the last <see cref="Stop"/>, with null, or with why that is not certain. Another
+    /// task means another stop.
+    /// </summary>
+    public Task<ErrorInfo> Stopped
+    {
+        get
+        {
+            lock (gate) return stopped.Task;
+        }
+    }
+
+    /// <summary>Where NINA was slewing the mount to when the last <see cref="Stop"/> was sent, null if it was not.</summary>
+    public object StoppedTarget { get; private set; }
+
+    /// <summary>Why the mount must not be told to move now, or null. Not asked of the driver.</summary>
+    public ErrorInfo Obstacle()
+    {
+        lock (gate)
+        {
+            if (Obstacle(ReadStatus()) is { } obstacle) return obstacle;
+            return reported.Phase == SlewPhase.Idle ? null : new ErrorInfo("mount.busy", "The mount is being moved by hand, or has not come to rest yet");
         }
     }
 
@@ -259,6 +292,7 @@ internal sealed class ManualSlew : IDisposable
         {
             client.LastEnded = Math.Max(client.LastEnded, number ?? long.MinValue);
             SlewableMountStatus? status = ReadStatus();
+            StoppedTarget = status?.Target;
             if (current != null) End(null);
             ErrorInfo error = null;
             if (status is { Device: null })
@@ -278,8 +312,10 @@ internal sealed class ManualSlew : IDisposable
                     ParksOrHomes = status is { ParksOrHomes: true },
                     NextAt = Now + RetryInterval
                 };
+                if (stopped.Task.IsCompleted) stopped = new TaskCompletionSource<ErrorInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
                 SendAbort(stopping);
             }
+            StopRequested?.Invoke();
             Step();
             return error;
         }
@@ -324,6 +360,7 @@ internal sealed class ManualSlew : IDisposable
         if (!mount.TakesRate && press.Rate != null) return new ErrorInfo("request.invalid", "The rate of this mount is chosen beforehand");
 
         if (Obstacle(status) is { } obstacle) return obstacle;
+        if (IsTaken()) return Slewing;
         bool canMove = press.Axis == MountAxis.Primary ? status.Value.CanMovePrimary : status.Value.CanMoveSecondary;
         return canMove ? null : new ErrorInfo("mount.cannotMove", $"The mount cannot move {press.Direction.ToString().ToLowerInvariant()} by hand");
     }
@@ -366,6 +403,7 @@ internal sealed class ManualSlew : IDisposable
             if (connection.MovedAxis is { } moved && !disposed) cutOff = new CutOff(connection, moved, Now);
             // The way past NINA may still work when NINA has lost the mount; once, as nobody knows what comes next
             if (status.Device == null && stopping is { TakenAt: null, FirstAxis: var axis }) startCall(() => StopAxes(axis));
+            stopped.TrySetResult(NotConnected);
             stopping = null;
             connection = new Connection(status.Device, status.DeviceId);
         }
@@ -437,7 +475,9 @@ internal sealed class ManualSlew : IDisposable
         stopping = null;
         cutOff = null;
         logWarning("v3: the mount may still move although it was to stop");
-        StopFailed?.Invoke(new ErrorInfo("mount.stopNotConfirmed", "It is not certain that the mount stands"));
+        var error = new ErrorInfo("mount.stopNotConfirmed", "It is not certain that the mount stands");
+        stopped.TrySetResult(error);
+        StopFailed?.Invoke(error);
     }
 
     /// <summary>What is left of a movement that nothing has ended for certain.</summary>
@@ -642,9 +682,17 @@ internal sealed class ManualSlew : IDisposable
         SlewState state = current != null
             ? new SlewState(SlewPhase.Moving, current.Client, current.Number, current.Direction)
             : new SlewState(stopping == null && cutOff?.StoppedAt == null ? SlewPhase.Idle : SlewPhase.Stopping);
+        if (state.Phase != SlewPhase.Stopping) stopped.TrySetResult(null);
         if (state == reported) return;
         reported = state;
         Changed?.Invoke(state);
+    }
+
+    private static TaskCompletionSource<ErrorInfo> Finished()
+    {
+        var finished = new TaskCompletionSource<ErrorInfo>();
+        finished.SetResult(null);
+        return finished;
     }
 
     private void Watch()

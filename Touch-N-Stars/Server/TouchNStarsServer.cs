@@ -14,7 +14,6 @@ using System.Text;
 using TouchNStars.Server.Controllers;
 using TouchNStars.Server.Services;
 using TouchNStars.Server.V3;
-using TouchNStars.Server.V3.Platform;
 
 namespace TouchNStars.Server {
     public class TouchNStarsServer {
@@ -22,7 +21,6 @@ namespace TouchNStars.Server {
         private CancellationTokenSource apiToken;
         public WebServer WebServer;
         private V3Server v3;
-        private SingleAddress singleAddress;
 
         private readonly List<string> appEndPoints = ["equipment", "camera", "autofocus", "mount", "guider", "sequence", "settings", "seq-mon", "flat", "dome", "logs", "switch", "flats", "stellarium", "settings", "rotator", "filterwheel", "bahtinov", "plugin1", "plugin2", "plugin3", "plugin4", "plugin5", "plugin6", "plugin7", "plugin8", "plugin9", "plugin10", "plugin11", "plugin12", "plugin13", "plugin14", "plugin15", "plugin16", "plugin17", "plugin18", "plugin19", "plugin20", "plugin21", "plugin22", "plugin23", "plugin24", "plugin25", "plugin26", "plugin27", "plugin28", "plugin29", "plugin30", "plugin31", "plugin32", "plugin33", "plugin34", "plugin35", "plugin36", "plugin37", "plugin38", "plugin39", "plugin40", "plugin41", "plugin42", "plugin43", "plugin44", "plugin45", "plugin46", "plugin47", "plugin48", "plugin49", "plugin50", "plugin51", "plugin52", "plugin53", "plugin54", "plugin55", "plugin56", "plugin57", "plugin58", "plugin59"];
 
@@ -48,7 +46,7 @@ namespace TouchNStars.Server {
             }
             v3 = new V3Server(TouchNStars.Mediators);
             WebServer = v3.AddModules(WebServer); // /api/v3 and /ws/events; before "/api"
-            singleAddress = new SingleAddress(V3Platform.CreateSlewableMount(TouchNStars.Mediators), TouchNStars.Communicator.AskPort);
+            var singleAddress = new SingleAddress(v3.ManualSlew, TouchNStars.Communicator.AskPort);
             WebServer = singleAddress.AddModules(WebServer); // /api/nina, /ws/nina and /ws/mount
             WebServer = WebServer.WithWebApi("/api", m => m
                 .WithController<AutofocusController>()   // Autofocus control
@@ -162,10 +160,8 @@ namespace TouchNStars.Server {
 
         public void Stop() {
             try {
-                // First of all, the mount must not go on moving
-                singleAddress?.Dispose();
-                singleAddress = null;
-                // Before the rest: a failure in one of the other steps must not leave the topics registered with NINA
+                // Before the rest: the mount must not go on moving, and a failure in one of the other steps must not leave the
+                // topics registered with NINA
                 v3?.Dispose();
                 v3 = null;
 #if PINS

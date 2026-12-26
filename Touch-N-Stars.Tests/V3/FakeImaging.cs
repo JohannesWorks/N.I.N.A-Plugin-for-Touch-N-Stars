@@ -1,4 +1,5 @@
 using System.Reflection;
+using NINA.Core.Model;
 using NINA.Core.Utility;
 using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Interfaces;
@@ -128,10 +129,32 @@ internal sealed class FakeSolver
     {
         IImageSolver solver = InterfaceFake.Create<IImageSolver>((method, args) => method.Name != "Solve" ? null
             : Solve((IImageData)args![0]!, (PlateSolveParameter)args[1]!, (CancellationToken)args[3]!));
-        Factory = InterfaceFake.Create<IPlateSolverFactory>((method, _) => method.Name == "GetImageSolver" ? solver : null);
+        ICenteringSolver centering = InterfaceFake.Create<ICenteringSolver>((_, args) =>
+            Center?.Invoke((CenterSolveParameter)args![1]!, (IProgress<ApplicationStatus>)args[3]!, (CancellationToken)args[4]!));
+        ICaptureSolver capture = InterfaceFake.Create<ICaptureSolver>((_, args) => Capture?.Invoke((CancellationToken)args![4]!));
+        Factory = InterfaceFake.Create<IPlateSolverFactory>((method, args) =>
+        {
+            if (method.Name == "GetCenteringSolver") Telescope = args!.OfType<ITelescopeMediator>().Single();
+            return method.Name switch
+            {
+                "GetImageSolver" => solver,
+                "GetCenteringSolver" => centering,
+                "GetCaptureSolver" => capture,
+                _ => null
+            };
+        });
     }
 
     public IPlateSolverFactory Factory { get; }
+
+    /// <summary>Taking pictures, solving them and slewing until the target is in the middle.</summary>
+    public Func<CenterSolveParameter, IProgress<ApplicationStatus>, CancellationToken, Task<PlateSolveResult>>? Center { get; set; }
+
+    /// <summary>What NINA's centering moves the mount with.</summary>
+    public ITelescopeMediator? Telescope { get; private set; }
+
+    /// <summary>Taking one picture and solving it.</summary>
+    public Func<CancellationToken, Task<PlateSolveResult>>? Capture { get; set; }
 
     public Func<IImageData, PlateSolveParameter, CancellationToken, Task<PlateSolveResult>> Solve { get; set; } = (_, _, _) =>
         Task.FromResult(new PlateSolveResult { Coordinates = FakeRig.Position(20.75, 44.5), PositionAngle = 90.25, Pixscale = 3.25, Radius = 1.5 });

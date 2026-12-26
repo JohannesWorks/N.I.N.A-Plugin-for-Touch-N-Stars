@@ -16,6 +16,11 @@ internal sealed class StoppableWork(string activity)
     public static readonly StoppableWork CoverOpening = new(ActivityNames.CoverOpening);
     public static readonly StoppableWork GuidingStart = new(ActivityNames.GuidingStart);
 
+
+    /// <summary>A slew, a park or a way home; <see cref="Centering"/> also takes pictures.</summary>
+    public static readonly StoppableWork MountMove = new(ActivityNames.MountMove);
+    public static readonly StoppableWork Centering = new(ActivityNames.Centering);
+
     private CancellationTokenSource current;
 
     /// <summary>One of <see cref="ActivityNames"/>.</summary>
