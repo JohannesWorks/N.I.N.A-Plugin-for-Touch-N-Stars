@@ -207,34 +207,12 @@ internal sealed class FakeRig
                 default: return null;
             }
         });
-        IRotatorSettings rotatorSettings = InterfaceFake.Create<IRotatorSettings>((method, args) =>
-        {
-            if (method.Name == "set_Reverse2") RotatorReverseInProfile = (bool)args![0]!;
-            return null;
-        });
-        Profile = InterfaceFake.Create<IProfileService>((method, args) =>
-        {
-            switch (method.Name)
-            {
-                case "get_ActiveProfile":
-                    return InterfaceFake.Create<IProfile>((property, _) => property.Name switch
-                    {
-                        "get_FilterWheelSettings" => FilterSettings,
-                        "get_FocuserSettings" => FocuserSettings,
-                        "get_DomeSettings" => DomeSettings,
-                        "get_RotatorSettings" => rotatorSettings,
-                        _ => null
-                    });
-                case "add_ProfileChanged": ProfileChanged += (EventHandler)args![0]!; return null;
-                case "remove_ProfileChanged":
-                    if (UnsubscribingFails) throw new InvalidOperationException("driver gone");
-                    ProfileChanged -= (EventHandler)args![0]!;
-                    return null;
-                default: return null;
-            }
-        });
+        Profiles = new FakeProfiles(this);
+        FilterSettings = Filters("L", "Ha");
+        DomeSettings.RefuseUnsafeShutterMove = DomeSettings.RefuseUnsafeShutterOpenSansSafetyDevice = false;
         Focuser.Driver = FocuserDriver.Focuser();
         Rotator.Driver = RotatorDriver.Rotator();
+        FlatDevice.Driver = InterfaceFake.Create<IFlatDevice>((method, _) => method.Name == "get_CoverState" ? CoverOfDriver?.Invoke() ?? FlatDevice.Info.CoverState : null);
         Dome.Driver = DomeDriver.Dome(() => Dome.Info.ShutterStatus);
         Devices = new Dictionary<string, IFakeDevice>
         {
@@ -278,6 +256,9 @@ internal sealed class FakeRig
 
     public FakeAutofocus Autofocus { get; } = new();
 
+    /// <summary>What the driver of the flat panel says, null if NINA's info is up to date.</summary>
+    public Func<CoverState>? CoverOfDriver { get; set; }
+
     /// <summary>Whether leaving an event of the guider, the dome follower or the profile throws.</summary>
     public bool UnsubscribingFails { get; set; }
 
@@ -299,18 +280,23 @@ internal sealed class FakeRig
     public FakeDevice<ISafetyMonitorMediator, ISafetyMonitorConsumer, SafetyMonitorInfo> SafetyMonitor { get; } = new(ConnectedSafetyMonitor);
     public FakeDevice<IGuiderMediator, IGuiderConsumer, GuiderInfo> Guider { get; }
 
+    public FakeProfiles Profiles { get; }
+
     /// <summary>Subscribers of the filters; the event itself is out of reach in NINA's class.</summary>
     public int FilterSubscribers => ((PropertyChangedEventHandler?)typeof(SerializableINPC)
         .GetField(nameof(SerializableINPC.PropertyChanged), BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(FilterSettings))?.GetInvocationList().Length ?? 0;
 
     /// <summary>The filters of the active profile, in NINA's own class because of its notifications.</summary>
-    public FilterWheelSettings FilterSettings { get; set; } = Filters("L", "Ha");
-    public IFocuserSettings FocuserSettings { get; } = new FocuserSettings();
-    public IDomeSettings DomeSettings { get; } = new DomeSettings { RefuseUnsafeShutterMove = false, RefuseUnsafeShutterOpenSansSafetyDevice = false };
-    public bool RotatorReverseInProfile { get; set; }
-    public IProfileService Profile { get; }
-    public event EventHandler? ProfileChanged;
-    public int ProfileSubscribers => ProfileChanged?.GetInvocationList().Length ?? 0;
+    public FilterWheelSettings FilterSettings
+    {
+        get => (FilterWheelSettings)Profiles.Active.FilterWheelSettings;
+        set => Profiles.Active.FilterWheelSettings = value;
+    }
+    public IFocuserSettings FocuserSettings => Profiles.Active.FocuserSettings;
+    public IDomeSettings DomeSettings => Profiles.Active.DomeSettings;
+    public bool RotatorReverseInProfile => Profiles.Active.RotatorSettings.Reverse2;
+    public IProfileService Profile => Profiles.Service;
+    public int ProfileSubscribers => Profiles.Subscribers;
 
     public static FilterWheelSettings Filters(params string[] names)
     {
@@ -325,13 +311,15 @@ internal sealed class FakeRig
     public void EditFilters(Action<IList<FilterInfo>> edit) => Edit(FilterSettings, edit);
 
     /// <summary>NINA's list hands every change to the thread of the user interface, unless it is already there.</summary>
-    public static void Edit(FilterWheelSettings settings, Action<IList<FilterInfo>> edit)
+    public static void Edit(FilterWheelSettings settings, Action<IList<FilterInfo>> edit) => OutsideOfTheUI(() => edit(settings.FilterWheelFilters));
+
+    public static void OutsideOfTheUI(Action edit)
     {
         SynchronizationContext? context = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(null);
         try
         {
-            edit(settings.FilterWheelFilters);
+            edit();
         }
         finally
         {
@@ -342,7 +330,7 @@ internal sealed class FakeRig
     public void ChangeProfile(FilterWheelSettings filters)
     {
         FilterSettings = filters;
-        ProfileChanged?.Invoke(this, EventArgs.Empty);
+        Profiles.ReportChange();
     }
 
     public IDomeFollower Follower { get; }

@@ -41,7 +41,11 @@ public static class FlatWizardService
 
     private static readonly object gate = new();
 
+    /// <summary>The error of a run that made way for a sequence.</summary>
+    internal const string SequenceStarted = "Stopped because a sequence started";
+
     private static CancellationTokenSource runCts;
+    private static TaskCompletionSource<FlatRunOutcome> runEnded;
     private static TaskCompletionSource<bool> coverConfirmation;
 
     // Run state, guarded by `gate`. Survives until the next run starts so an app that reconnects
@@ -73,61 +77,18 @@ public static class FlatWizardService
     /// Validates the request and starts the run in the background. Returns status 200 on success,
     /// otherwise the HTTP status and the reason it was refused.
     /// </summary>
-    public static (int StatusCode, string Error) Start(FlatRunRequest request)
+    public static (int StatusCode, string Error) Start(FlatRunRequest request) => Start(request, out _);
+
+    /// <param name="ended">Completes when the run is over and its status says so. Null if it was refused.</param>
+    internal static (int StatusCode, string Error) Start(FlatRunRequest request, out Task<FlatRunOutcome> ended)
     {
-        var mediators = TouchNStars.Mediators;
-        var profile = mediators?.Profile?.ActiveProfile;
-        if (profile == null)
+        ended = null;
+        if (Check(request) is { Error: not null } refusal)
         {
-            return (503, "Profile not available");
+            return refusal;
         }
 
-        if (request?.Filters == null || request.Filters.Count == 0)
-        {
-            return (400, "No filters specified");
-        }
-
-        var filterList = profile.FilterWheelSettings.FilterWheelFilters;
-        foreach (var fc in request.Filters)
-        {
-            if (fc.FilterId.HasValue && (fc.FilterId < 0 || fc.FilterId >= filterList.Count))
-            {
-                return (400, $"Filter id {fc.FilterId} is not available");
-            }
-            if (fc.Count <= 0)
-            {
-                return (400, "Count must be greater than zero");
-            }
-            if (!string.IsNullOrEmpty(fc.Binning) && ParseBinning(fc.Binning) == null)
-            {
-                return (400, $"Invalid binning '{fc.Binning}'");
-            }
-        }
-
-        var requestedMode = request.Mode switch
-        {
-            "AutoBrightness" => "AutoBrightness",
-            "SkyFlat" => "SkyFlat",
-            _ => "AutoExposure",
-        };
-
-        // Sky flats change their exposure time from frame to frame, a single dark time cannot match them.
-        if (requestedMode == "SkyFlat" && request.DarkCount > 0)
-        {
-            return (400, "Dark flats are not supported for sky flats");
-        }
-
-        if (mediators.Camera?.GetInfo()?.Connected != true)
-        {
-            return (409, "Camera not connected");
-        }
-
-        // The run would switch filters and the panel light under the sequence's lights, or under another job's.
-        if (ImagingActivity.BusyReason(RigDevices.Camera | RigDevices.FilterWheel | RigDevices.FlatPanel, ActivityNames.Flats) is string busy)
-        {
-            return (409, busy);
-        }
-
+        var filterList = TouchNStars.Mediators.Profile.ActiveProfile.FilterWheelSettings.FilterWheelFilters;
         lock (gate)
         {
             if (running)
@@ -137,10 +98,12 @@ public static class FlatWizardService
 
             runCts?.Dispose();
             runCts = new CancellationTokenSource();
+            runEnded = new TaskCompletionSource<FlatRunOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ended = runEnded.Task;
             coverConfirmation = null;
 
             runId = Guid.NewGuid().ToString("N");
-            mode = requestedMode;
+            mode = ModeOf(request);
             phase = "flats";
             running = true;
             stopRequested = false;
@@ -176,6 +139,65 @@ public static class FlatWizardService
             var keepClosed = request.KeepClosed;
             WatchSequenceStart(true);
             _ = Task.Run(() => RunAsync(keepClosed, token));
+        }
+
+        return (200, null);
+    }
+
+    private static string ModeOf(FlatRunRequest request) => request.Mode switch
+    {
+        "AutoBrightness" => "AutoBrightness",
+        "SkyFlat" => "SkyFlat",
+        _ => "AutoExposure",
+    };
+
+    /// <summary>Why such a run cannot start now, apart from another run; the error is null if it can.</summary>
+    internal static (int StatusCode, string Error) Check(FlatRunRequest request)
+    {
+        var mediators = TouchNStars.Mediators;
+        var profile = mediators?.Profile?.ActiveProfile;
+        if (profile == null)
+        {
+            return (503, "Profile not available");
+        }
+
+        if (request?.Filters == null || request.Filters.Count == 0)
+        {
+            return (400, "No filters specified");
+        }
+
+        var filterList = profile.FilterWheelSettings.FilterWheelFilters;
+        foreach (var fc in request.Filters)
+        {
+            if (fc.FilterId.HasValue && (fc.FilterId < 0 || fc.FilterId >= filterList.Count))
+            {
+                return (400, $"Filter id {fc.FilterId} is not available");
+            }
+            if (fc.Count <= 0)
+            {
+                return (400, "Count must be greater than zero");
+            }
+            if (!string.IsNullOrEmpty(fc.Binning) && ParseBinning(fc.Binning) == null)
+            {
+                return (400, $"Invalid binning '{fc.Binning}'");
+            }
+        }
+
+        // Sky flats change their exposure time from frame to frame, a single dark time cannot match them.
+        if (ModeOf(request) == "SkyFlat" && request.DarkCount > 0)
+        {
+            return (400, "Dark flats are not supported for sky flats");
+        }
+
+        if (mediators.Camera?.GetInfo()?.Connected != true)
+        {
+            return (409, "Camera not connected");
+        }
+
+        // The run would switch filters and the panel light under the sequence's lights, or under another job's.
+        if (ImagingActivity.BusyReason(RigDevices.Camera | RigDevices.FilterWheel | RigDevices.FlatPanel, ActivityNames.Flats) is string busy)
+        {
+            return (409, busy);
         }
 
         return (200, null);
@@ -424,11 +446,22 @@ public static class FlatWizardService
                 // is left to name. Kept for the hook grace period otherwise, for frames still in NINA's queue;
                 // until then flats from elsewhere without a name got this run's name too.
                 if (!stopRequested && runError == null) targetName = null;
+
+                // In the lock: the next run has one of its own
+                runEnded?.TrySetResult(Outcome());
             }
 
             WatchSequenceStart(false);
             progress.Clear();
         }
+    }
+
+    // Caller holds `gate`.
+    private static FlatRunOutcome Outcome()
+    {
+        var incomplete = filterStates.FirstOrDefault(s => s.State != "success" || s.DarkState == "failed");
+        return new FlatRunOutcome(runId, stopRequested, runError, incomplete == null,
+            incomplete == null ? null : $"{incomplete.FilterName ?? "Flats"}: {incomplete.Error ?? incomplete.State}");
     }
 
     // Lets a flat run end before a sequence starts. Starting one is refused while a sequence runs, but a sequence
@@ -459,7 +492,7 @@ public static class FlatWizardService
         {
             if (!running) return;
             currentRunId = runId;
-            runError ??= "Stopped because a sequence started";
+            runError ??= SequenceStarted;
         }
 
         Logger.Warning("Flat run: a sequence is starting, stopping the flat run first");
@@ -1161,6 +1194,13 @@ public static class FlatWizardService
         public int DarkCount;
     }
 }
+
+/// <summary>How a run ended.</summary>
+/// <param name="Stopped">Somebody stopped it, or a sequence started.</param>
+/// <param name="Error">Why it ended early, null if it did not.</param>
+/// <param name="IsComplete">Whether every filter has all its frames. Dark flats the user has declined are not missing.</param>
+/// <param name="Problem">The first filter without, and why.</param>
+internal sealed record FlatRunOutcome(string RunId, bool Stopped, string Error, bool IsComplete, string Problem);
 
 // ── Request models ────────────────────────────────────────────────────────────
 

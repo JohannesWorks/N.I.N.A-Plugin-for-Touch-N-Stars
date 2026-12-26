@@ -37,6 +37,11 @@ internal sealed class V3Server : IDisposable
     private readonly RotatorCommands rotator;
     private readonly DomeCommands dome;
     private readonly SwitchCommands switches;
+    private readonly ProfileCommands profiles;
+    private readonly RigRecorder recorder;
+    private readonly FlatDeviceCommands flatDevice;
+    private readonly FlatsCommands flats;
+    private readonly GuiderCommands guider;
 
     /// <summary>The connected device of the topics whose driver has more than NINA knows, null while there is none.</summary>
     private readonly Dictionary<string, Func<IDevice>> drivers;
@@ -45,8 +50,9 @@ internal sealed class V3Server : IDisposable
     /// <param name="autofocusReports">The folder.</param>
     /// <param name="busyReason">Why something outside of the jobs uses a device, null if nothing does.</param>
     public V3Server(Mediators nina, IDialogHost dialogHost = null, string autofocusReports = null,
-        Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null)
+        Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null, IFlatRuns flatRuns = null)
     {
+        ninaLog ??= new NinaLog();
         // No errors: on PINS every ERROR in the log can sound the alarm
         Action<string> logWarning = message => Logger.Warning(message);
         state = new LiveState(V3Platform.Capabilities, logWarning: logWarning);
@@ -54,33 +60,46 @@ internal sealed class V3Server : IDisposable
         requests = new RequestLog(logWarning);
         jobs = new Jobs(state, logWarning);
         List<ITopicSource> work = CreateWorkSources(nina, new AutofocusHost(nina, autofocusReports ?? CoreUtility.AfPath), state, logWarning);
+        var profile = new ProfileSource(nina.Profile, state, logWarning);
+        PollingSource flatsTopic = work.OfType<PollingSource>().Single(source => source.Topic == "flats");
+        recorder = new RigRecorder(nina, ninaLog, logWarning);
         sources =
         [
             .. CreateSources(nina, state, logWarning),
             new PollingSource("dialogs", dialogs.ReadAsync, state, logWarning),
             jobs,
             .. work,
+            profile,
+            recorder,
             .. V3Platform.ApplicationSources(state, logWarning)
         ];
 
-        busyReason ??= devices => ImagingActivity.BusyReason(devices, ActivityNames.Sequence);
+        busyReason ??= BusyReason;
         var calls = new DriverCalls(logWarning);
         var autofocus = new AutofocusStarter(nina, work.OfType<AutofocusSource>().Single());
         var others = new OtherUsers(busyReason, () => autofocus.IsRunning);
-        connections = new Connections(CreateConnections(nina), jobs, ninaLog ?? new NinaLog());
+        connections = new Connections(CreateConnections(nina), jobs, ninaLog);
         extras = new DriverExtras(calls, jobs, others);
         filterWheel = new FilterWheelCommands(nina, jobs, others);
         focuser = new FocuserCommands(nina, jobs, calls, autofocus, others);
         rotator = new RotatorCommands(nina, jobs, calls, others);
         dome = new DomeCommands(nina, jobs, calls);
         switches = new SwitchCommands(nina, jobs);
+        profiles = new ProfileCommands(nina, jobs, others, profile, logWarning);
+        flatDevice = new FlatDeviceCommands(nina, jobs, others);
+        flats = new FlatsCommands(nina, jobs, others, flatRuns ?? new FlatRuns(), flatsTopic.RefreshAsync);
+        guider = new GuiderCommands(nina, jobs, calls, others, ninaLog, recorder, state.Session);
         drivers = new Dictionary<string, Func<IDevice>>
         {
             ["filterwheel"] = () => Connected(nina.FilterWheel),
             ["focuser"] = () => Connected(nina.Focuser),
-            ["rotator"] = () => Connected(nina.Rotator)
+            ["rotator"] = () => Connected(nina.Rotator),
+            ["flatdevice"] = () => Connected(nina.FlatDevice)
         };
     }
+
+    /// <summary>The opening of the cover is a job of this contract, and those keep out of each other's way by themselves.</summary>
+    internal static string BusyReason(RigDevices devices) => ImagingActivity.BusyReason(devices, ActivityNames.Sequence, ActivityNames.CoverOpening);
 
     private static IDevice Connected<THandler, TConsumer, TInfo>(IDeviceMediator<THandler, TConsumer, TInfo> mediator)
         where THandler : IDeviceVM<TInfo>
@@ -162,6 +181,11 @@ internal sealed class V3Server : IDisposable
             .Add(() => new RotatorController(rotator, extras, drivers["rotator"], requests))
             .Add(() => new DomeController(dome, requests))
             .Add(() => new SwitchController(switches, requests))
+            .Add(() => new ProfilesController(profiles, requests))
+            .Add(() => new ApplicationController(recorder, state.Session))
+            .Add(() => new FlatPanelController(flatDevice, requests))
+            .Add(() => new FlatsController(flats, requests))
+            .Add(() => new GuiderController(guider, requests))
             .Add(() => new EquipmentController(connections, extras, drivers, requests)))
         .WithModule(new EventSocketGuard("/ws/events"))
         .WithModule(new EventSocket("/ws/events", state)

@@ -110,6 +110,7 @@ public static class ImagingActivity
         [ActivityNames.GuidingStart] = RigDevices.Mount | RigDevices.GuideCamera,
         [ActivityNames.DarkLibrary] = RigDevices.GuideCamera,
         [ActivityNames.GuidingCoach] = RigDevices.Mount | RigDevices.GuideCamera,
+        [ActivityNames.CoverOpening] = RigDevices.FlatPanel,
     };
 
     /// <summary>An activity this table does not know counts as using everything.</summary>
@@ -159,7 +160,7 @@ public enum RigDevices
 }
 
 /// <summary>
-/// Names of the jobs <see cref="ImagingActivity.BusyReason"/> knows. The first seven must stay equal to the names in
+/// Names of the jobs <see cref="ImagingActivity.BusyReason"/> knows. The first eight must stay equal to the names in
 /// the end-of-night shutdown's activity list (MediatorSecureObservatoryRig.RunningActivities): a job finds itself in
 /// that list by name, and a name this table does not know counts as using every device.
 /// </summary>
@@ -172,6 +173,7 @@ public static class ActivityNames
     public const string GuidingStart = "guiding start";
     public const string DarkLibrary = "guider dark library";
     public const string GuidingCoach = "guiding coach";
+    public const string CoverOpening = "flat panel cover opening";
     public const string InspectorAnalysis = "Aberration Inspector analysis";
     public const string OptimizerSweep = "star detection optimizer sweep";
     public const string TenMicronBuild = "10micron model build";

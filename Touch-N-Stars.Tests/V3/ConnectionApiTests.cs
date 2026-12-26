@@ -45,7 +45,7 @@ public sealed class ConnectionApiTests : IAsyncLifetime
 
         RigApi.AssertSucceeded(await api.RunJob($"{topic}/disconnect"));
         Assert.Equal(1, nina.Disconnects);
-        Assert.Equal(0, api.Log.Listeners);
+        Assert.Equal(1, api.Log.Listeners); // the recorder
     }
 
     [Theory]
@@ -110,7 +110,7 @@ public sealed class ConnectionApiTests : IAsyncLifetime
             return Task.FromResult(false);
         };
         RigApi.AssertFailed(await api.RunJob("focuser/connect"), "focuser.connectFailed", expected);
-        Assert.Equal(0, api.Log.Listeners);
+        Assert.Equal(1, api.Log.Listeners); // the recorder
     }
 
     [Fact]
