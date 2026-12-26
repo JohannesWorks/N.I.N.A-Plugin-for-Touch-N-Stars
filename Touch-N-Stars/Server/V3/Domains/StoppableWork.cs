@@ -16,6 +16,8 @@ internal sealed class StoppableWork(string activity)
     public static readonly StoppableWork CoverOpening = new(ActivityNames.CoverOpening);
     public static readonly StoppableWork GuidingStart = new(ActivityNames.GuidingStart);
 
+    public static readonly StoppableWork PolarAlignment = new(ActivityNames.PolarAlignment);
+
     private CancellationTokenSource current;
 
     /// <summary>One of <see cref="ActivityNames"/>.</summary>

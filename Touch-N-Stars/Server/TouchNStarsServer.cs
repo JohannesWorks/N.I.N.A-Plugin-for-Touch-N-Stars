@@ -46,7 +46,7 @@ namespace TouchNStars.Server {
             foreach (string endPoint in appEndPoints) {
                 WebServer = WebServer.WithModule(new RedirectModule("/" + endPoint, "/")); // redirect all reloads of the app to the root
             }
-            v3 = new V3Server(TouchNStars.Mediators);
+            v3 = new V3Server(TouchNStars.Mediators, isMountSteered: () => singleAddress?.IsMountSteered == true);
             WebServer = v3.AddModules(WebServer); // /api/v3 and /ws/events; before "/api"
             singleAddress = new SingleAddress(V3Platform.CreateSlewableMount(TouchNStars.Mediators), TouchNStars.Communicator.AskPort);
             WebServer = singleAddress.AddModules(WebServer); // /api/nina, /ws/nina and /ws/mount

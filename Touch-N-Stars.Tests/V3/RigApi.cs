@@ -51,6 +51,12 @@ internal sealed class RigApi : IAsyncDisposable
     public FakeNinaLog Log { get; } = new();
     public FakeFlatRuns Flats { get; } = new();
 
+    /// <summary>The plugins of others.</summary>
+    public FakeAssemblies Installed { get; private init; } = new();
+
+    /// <summary>Somebody moves the mount over <c>/ws/mount</c>.</summary>
+    public bool IsMountSteered { get; set; }
+
     /// <summary>What keeps devices busy outside of the jobs, such as the shutdown at the end of the night.</summary>
     public string? BusyReason { get; set; }
 
@@ -60,12 +66,13 @@ internal sealed class RigApi : IAsyncDisposable
     public HttpClient Http => http;
 
     /// <param name="rig">One that is already there, for a server that starts again.</param>
-    public static async Task<RigApi> StartAsync(FakeRig? rig = null)
+    public static async Task<RigApi> StartAsync(FakeRig? rig = null, FakeAssemblies? installed = null)
     {
-        var api = new RigApi { Rig = rig ?? new FakeRig() };
+        var api = new RigApi { Rig = rig ?? new FakeRig(), Installed = installed ?? new() };
         api.Rig.Camera.Info.IsExposing = false;
         api.http.BaseAddress = new Uri($"http://127.0.0.1:{TestPort.Free()}/");
-        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats);
+        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats,
+            () => api.IsMountSteered, api.Installed.Find);
         api.server = api.v3.AddModules(new WebServer(o => o.WithUrlPrefix(api.http.BaseAddress.ToString()).WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule()));
         _ = api.server.RunAsync(api.lifetime.Token);

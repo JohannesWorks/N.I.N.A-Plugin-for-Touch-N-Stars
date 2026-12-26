@@ -42,6 +42,9 @@ internal interface ISecureObservatoryRig
     /// <summary>The jobs besides the sequence that run now.</summary>
     IReadOnlyList<RigActivity> RunningActivities();
 
+    /// <summary>Ends what may run without showing up in <see cref="RunningActivities"/>. Not waited for.</summary>
+    void StopUnseenActivities() { }
+
     bool CameraConnected();
     bool CameraExposing();
     void AbortExposure();
@@ -108,6 +111,9 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
         }
     }
 
+    // A TPPA of another version cannot be asked whether it runs, but still listens; the stop does nothing if it does not
+    public void StopUnseenActivities() => _ = new V3.Integrations.Tppa.TppaPlugin(M?.MessageBroker).SendStop();
+
     public IReadOnlyList<RigActivity> RunningActivities()
     {
         var activities = new List<RigActivity>
@@ -122,6 +128,7 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
             Started(V3.Domains.StoppableWork.Capture),
             Started(V3.Domains.StoppableWork.CoverOpening),
             Started(V3.Domains.StoppableWork.GuidingStart),
+            PolarAlignment(),
         };
 #if PINS
         activities.Add(new("cone error measurement", () => ConeErrorService.Instance.IsActive,
@@ -140,6 +147,20 @@ internal sealed class MediatorSecureObservatoryRig : ISecureObservatoryRig
         }
 #endif
         return activities.Where(activity => activity.IsRunning()).ToList();
+
+        // Whoever has started it, also at the computer: it would slew the parked mount
+        static RigActivity PolarAlignment()
+        {
+            var tppa = new V3.Integrations.Tppa.TppaPlugin(M?.MessageBroker);
+            V3.Domains.StoppableWork job = V3.Domains.StoppableWork.PolarAlignment;
+            return new(job.Activity, () => job.IsRunning || tppa.IsRunning(), () =>
+            {
+                job.Stop();
+                // Not waited for: within the message the drivers are stopped, and one may hang
+                _ = tppa.SendStop(isStuck: true);
+                return Task.CompletedTask;
+            });
+        }
 
         // Jobs of /api/v3: they would open the cover after the shutdown has closed it, guide on the parked mount, or keep the camera
         static RigActivity Started(V3.Domains.StoppableWork work) => new(work.Activity, () => work.IsRunning, () => { work.Stop(); return Task.CompletedTask; });

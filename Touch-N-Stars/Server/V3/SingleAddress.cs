@@ -17,6 +17,9 @@ internal sealed class SingleAddress(ISlewableMount mount, Func<Task<int?>> askNi
 {
     private readonly ManualSlew slew = new(mount, message => Logger.Warning(message));
 
+    /// <summary>Whether a client moves the mount, or it has not come to a stop yet.</summary>
+    public bool IsMountSteered => slew.State.Phase != SlewPhase.Idle;
+
     /// <summary>Has to come before the module for "/api", which answers 404 for every address it does not know.</summary>
     public WebServer AddModules(WebServer server)
     {

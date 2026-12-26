@@ -1,3 +1,4 @@
+using NINA.Plugin.Messaging;
 using System.ComponentModel;
 using System.Reflection;
 using NINA.Astrometry;
@@ -180,6 +181,9 @@ internal sealed class FakeRig
     // The dome and the flat device deliver texts in NINA's language
     static FakeRig() => Loc.Instance.ReloadLocale("en-US");
 
+    /// <summary>NINA's own.</summary>
+    public MessageBroker Broker { get; } = new();
+
     public FakeRig()
     {
         Camera = new FakeCamera { Info = FakeCamera.Connected() };
@@ -242,7 +246,7 @@ internal sealed class FakeRig
         [
             Camera.Mediator, Mount.Mediator, Focuser.Mediator, FilterWheel.Mediator, Rotator.Mediator, Dome.Mediator, Follower,
             Switch.Mediator, FlatDevice.Mediator, Weather.Mediator, SafetyMonitor.Mediator, Guider.Mediator, Profile, Images.Mediator,
-            Autofocus.Factory, Autofocus.Windows, Imaging.Mediator, Solver.Factory, Files.Factory
+            Autofocus.Factory, Autofocus.Windows, Imaging.Mediator, Solver.Factory, Files.Factory, Broker
         ];
 #if PINS
         GuideCamera = new FakeCamera(handler => InterfaceFake.Create<IGuideCameraMediator>(handler), "Guide camera") { TempChangeRunning = false };

@@ -96,7 +96,7 @@ internal sealed class ImageCommands
     private readonly PictureSolver solver;
     private readonly Jobs jobs;
     private readonly Action<string> logWarning;
-    private readonly SemaphoreSlim one = new(1, 1);
+    private readonly SemaphoreSlim one;
 
     /// <summary>For the files: Windows refuses to rename or delete one that is just being read.</summary>
     private readonly SemaphoreSlim files = new(1, 1);
@@ -104,8 +104,9 @@ internal sealed class ImageCommands
     private readonly RenderCache rendered;
     private readonly RenderCache thumbnails;
 
-    public ImageCommands(ImagesSource images, PictureRenderer renderer, PictureSolver solver, Jobs jobs, Action<string> logWarning)
+    public ImageCommands(ImagesSource images, PictureRenderer renderer, PictureSolver solver, Jobs jobs, SemaphoreSlim oneRendering, Action<string> logWarning)
     {
+        one = oneRendering;
         this.images = images;
         this.renderer = renderer;
         this.solver = solver;
