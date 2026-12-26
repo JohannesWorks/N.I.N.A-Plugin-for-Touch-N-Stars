@@ -12,6 +12,9 @@ using NINA.Equipment.Interfaces.ViewModel;
 using TouchNStars.Server.Services;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
+using TouchNStars.Server.V3.Integrations;
+using TouchNStars.Server.V3.Integrations.Livestack;
+using TouchNStars.Server.V3.Integrations.Tppa;
 using TouchNStars.Server.V3.Platform;
 using TouchNStars.Utility;
 
@@ -46,6 +49,8 @@ internal sealed class V3Server : IDisposable
     private readonly ISlewableMount slewableMount;
     private readonly MountCommands mount;
     private readonly SequenceCommands sequence;
+    private readonly TppaCommands tppa;
+    private readonly LivestackCommands livestack;
 
     /// <summary>The camera and, where there is one, the guide camera, by topic.</summary>
     private readonly Dictionary<string, CameraSlot> cameras;
@@ -56,8 +61,10 @@ internal sealed class V3Server : IDisposable
     /// <param name="dialogHost">Only for tests, like everything that follows.</param>
     /// <param name="autofocusReports">The folder.</param>
     /// <param name="busyReason">Why something outside of the jobs uses a device, null if nothing does.</param>
+    /// <param name="findAssembly">Finds another plugin.</param>
     public V3Server(Mediators nina, IDialogHost dialogHost = null, string autofocusReports = null,
-        Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null, IFlatRuns flatRuns = null, TimeProvider mountTime = null, TimeProvider jobsTime = null)
+        Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null, IFlatRuns flatRuns = null, TimeProvider mountTime = null, TimeProvider jobsTime = null,
+        Func<string, ForeignAssembly> findAssembly = null)
     {
         ninaLog ??= new NinaLog();
         // No errors: on PINS every ERROR in the log can sound the alarm
@@ -70,6 +77,11 @@ internal sealed class V3Server : IDisposable
         var profile = new ProfileSource(nina.Profile, state, logWarning);
         PollingSource flatsTopic = work.OfType<PollingSource>().Single(source => source.Topic == "flats");
         recorder = new RigRecorder(nina, ninaLog, logWarning);
+        bool IsSequenceRunning() => NinaViewModel.IsAnySequenceRunning(nina.Sequence);
+        var tppaPlugin = new TppaPlugin(nina.MessageBroker, findAssembly);
+        var tppaSource = new TppaSource(tppaPlugin, nina.MessageBroker, IsSequenceRunning, state, logWarning);
+        var livestackPlugin = new LivestackPlugin(nina.MessageBroker, findAssembly);
+        var livestackSource = new LivestackSource(livestackPlugin, state, logWarning);
         sources =
         [
             .. CreateSources(nina, state, logWarning),
@@ -78,18 +90,22 @@ internal sealed class V3Server : IDisposable
             .. work,
             profile,
             recorder,
+            new PluginsSource([tppaPlugin, livestackPlugin], state, logWarning),
+            tppaSource,
+            livestackSource,
             .. V3Platform.ApplicationSources(state, logWarning)
         ];
 
         busyReason ??= BusyReason;
         var calls = new DriverCalls(logWarning);
-        bool IsSequenceRunning() => NinaViewModel.IsAnySequenceRunning(nina.Sequence);
         var autofocus = new AutofocusStarter(nina, work.OfType<AutofocusSource>().Single(), new CameraBlock("camera", nina.Camera, IsSequenceRunning));
         var others = new OtherUsers(busyReason, () => autofocus.IsRunning);
         connections = new Connections(CreateConnections(nina), jobs, ninaLog);
         ImagesSource imagesSource = work.OfType<ImagesSource>().Single();
         var solver = new PictureSolver(nina);
-        images = new ImageCommands(imagesSource, new PictureRenderer(nina), solver, jobs, logWarning);
+        // A picture takes several times its size of memory, wherever it comes from
+        var oneRendering = new SemaphoreSlim(1, 1);
+        images = new ImageCommands(imagesSource, new PictureRenderer(nina), solver, jobs, oneRendering, logWarning);
         cameras = new Dictionary<string, CameraSlot> { ["camera"] = CreateCamera("camera", RigDevices.Camera, nina.Camera, IsSequenceRunning) };
         // The sequences have nothing to do with it
         if (V3Platform.GuideCamera(nina) is { } guideCamera)
@@ -118,6 +134,10 @@ internal sealed class V3Server : IDisposable
         mount = new MountCommands(nina, jobs, calls, others, slewableMount, ManualSlew, new CameraBlock("mount", nina.Camera, IsSequenceRunning), ninaLog,
             () => SecureObservatoryService.Instance.IsParking);
         sequence = new SequenceCommands(nina, jobs, new DriverCalls(logWarning, who: "NINA"), others, ninaLog, () => mount.IsAtWork);
+        tppa = new TppaCommands(nina, tppaPlugin, tppaSource, jobs, others, new CameraBlock("tppa", nina.Camera, IsSequenceRunning), IsSequenceRunning,
+            () => ManualSlew.State.Phase != SlewPhase.Idle, logWarning);
+        ManualSlew.StopRequested += tppa.StopMoving;
+        livestack = new LivestackCommands(nina, livestackPlugin, livestackSource, jobs, oneRendering);
         drivers = new Dictionary<string, Func<IDevice>>
         {
             ["filterwheel"] = () => Connected(nina.FilterWheel),
@@ -232,6 +252,8 @@ internal sealed class V3Server : IDisposable
             .Add(() => new ImagesController(images, requests))
             .Add(() => new MountCommandController(mount, requests))
             .Add(() => new SequenceCommandController(sequence, requests))
+            .Add(() => new TppaCommandController(tppa, requests))
+            .Add(() => new LivestackCommandController(livestack, requests))
             .Add(() => new CameraController(cameras, requests))
             .Add(() => new EquipmentController(connections, extras, drivers, requests)))
         .WithModule(new EventSocketGuard("/ws/events"))

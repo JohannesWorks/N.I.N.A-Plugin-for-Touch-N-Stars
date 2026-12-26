@@ -326,6 +326,7 @@ public sealed class SecureObservatoryService
 
     private async Task<StepResult> StopActivitiesAsync(CancellationToken token)
     {
+        rig.StopUnseenActivities();
         var running = rig.RunningActivities();
         if (running.Count == 0)
         {

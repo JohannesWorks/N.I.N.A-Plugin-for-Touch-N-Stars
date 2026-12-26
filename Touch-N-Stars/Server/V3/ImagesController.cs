@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
@@ -29,11 +28,11 @@ internal sealed record PrefixRequest : CommandRequest
     }
 }
 
-/// <summary>The images of this session. The pictures themselves are the only answers of v3 that are no JSON.</summary>
+/// <summary>The images of this session. Pictures, here and of Livestack, are the only answers of v3 that are no JSON.</summary>
 public sealed class ImagesController : CommandController
 {
-    private const int DefaultQuality = 90;
-    private const int LargestDimension = 20000;
+    internal const int DefaultQuality = 90;
+    internal const int LargestDimension = 20000;
 
     private readonly ImageCommands images;
 
@@ -66,29 +65,5 @@ public sealed class ImagesController : CommandController
     [Route(HttpVerbs.Delete, "/images/{id}")]
     public async Task Delete(string id) => await V3Http.SendResult(HttpContext, await images.DeleteAsync(id));
 
-    private async Task Send(ImageContent image, string cacheControl)
-    {
-        if (image == null)
-        {
-            await V3Http.SendResult(HttpContext, ImageCommands.NotFound());
-            return;
-        }
-        if (V3Http.HasAlready(HttpContext, image.ETag, cacheControl)) return;
-        byte[] content;
-        try
-        {
-            content = await image.RenderAsync();
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            await V3Http.SendResult(HttpContext, ImageCommands.NotFound("This image is gone"));
-            return;
-        }
-        catch (RenderBusyException ex)
-        {
-            await V3Http.SendResult(HttpContext, Jobs.Busy("images", ex.Message));
-            return;
-        }
-        await V3Http.SendJpeg(HttpContext, content, image.ETag, cacheControl);
-    }
+    private Task Send(ImageContent image, string cacheControl) => V3Http.SendPicture(HttpContext, image, cacheControl, "images");
 }

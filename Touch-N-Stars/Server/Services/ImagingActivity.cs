@@ -114,6 +114,7 @@ public static class ImagingActivity
         [ActivityNames.Capture] = RigDevices.Camera,
         [ActivityNames.MountMove] = RigDevices.Mount,
         [ActivityNames.Centering] = RigDevices.Mount | RigDevices.Camera | RigDevices.FilterWheel,
+        [ActivityNames.PolarAlignment] = RigDevices.Mount | RigDevices.Camera | RigDevices.FilterWheel,
     };
 
     /// <summary>An activity this table does not know counts as using everything.</summary>
@@ -163,7 +164,7 @@ public enum RigDevices
 }
 
 /// <summary>
-/// Names of the jobs <see cref="ImagingActivity.BusyReason"/> knows. The first eleven must stay equal to the names in
+/// Names of the jobs <see cref="ImagingActivity.BusyReason"/> knows. The first twelve must stay equal to the names in
 /// the end-of-night shutdown's activity list (MediatorSecureObservatoryRig.RunningActivities): a job finds itself in
 /// that list by name, and a name this table does not know counts as using every device.
 /// </summary>
@@ -180,6 +181,7 @@ public static class ActivityNames
     public const string Capture = "capture";
     public const string MountMove = "mount movement";
     public const string Centering = "centering of a target";
+    public const string PolarAlignment = "polar alignment";
     public const string InspectorAnalysis = "Aberration Inspector analysis";
     public const string OptimizerSweep = "star detection optimizer sweep";
     public const string TenMicronBuild = "10micron model build";

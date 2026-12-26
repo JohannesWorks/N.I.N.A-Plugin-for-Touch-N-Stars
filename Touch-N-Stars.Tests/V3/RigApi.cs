@@ -52,6 +52,9 @@ internal sealed class RigApi : IAsyncDisposable
     public FakeNinaLog Log { get; } = new();
     public FakeFlatRuns Flats { get; } = new();
 
+    /// <summary>The plugins of others.</summary>
+    public FakeAssemblies Installed { get; private init; } = new();
+
     /// <summary>What keeps devices busy outside of the jobs, such as the shutdown at the end of the night.</summary>
     public string? BusyReason { get; set; }
 
@@ -64,12 +67,13 @@ internal sealed class RigApi : IAsyncDisposable
     /// <param name="rig">One that is already there, for a server that starts again.</param>
     /// <param name="mountTime">The clock of the stop of the mount.</param>
     /// <param name="jobsTime">The clock for the time a job may take.</param>
-    public static async Task<RigApi> StartAsync(FakeRig? rig = null, TimeProvider? mountTime = null, TimeProvider? jobsTime = null)
+    public static async Task<RigApi> StartAsync(FakeRig? rig = null, TimeProvider? mountTime = null, TimeProvider? jobsTime = null, FakeAssemblies? installed = null)
     {
-        var api = new RigApi { Rig = rig ?? new FakeRig() };
+        var api = new RigApi { Rig = rig ?? new FakeRig(), Installed = installed ?? new() };
         api.Rig.Camera.Info.IsExposing = false;
         api.http.BaseAddress = new Uri($"http://127.0.0.1:{TestPort.Free()}/");
-        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats, mountTime, jobsTime);
+        api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), "no such folder", devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats,
+            mountTime, jobsTime, api.Installed.Find);
         api.server = api.v3.AddModules(new WebServer(o => o.WithUrlPrefix(api.http.BaseAddress.ToString()).WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule()));
         _ = api.server.RunAsync(api.lifetime.Token);

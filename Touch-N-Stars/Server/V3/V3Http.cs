@@ -9,6 +9,7 @@ using EmbedIO;
 using EmbedIO.WebSockets;
 using NINA.Core.Utility;
 using TouchNStars.Server.V3.Core;
+using TouchNStars.Server.V3.Domains;
 
 namespace TouchNStars.Server.V3;
 
@@ -40,6 +41,34 @@ internal static class V3Http
         SetCaching(context, etag, cacheControl);
         context.Response.StatusCode = 304;
         return true;
+    }
+
+    /// <param name="image">Null if there is no such picture.</param>
+    /// <param name="area">Of the error codes.</param>
+    public static async Task SendPicture(IHttpContext context, ImageContent image, string cacheControl, string area)
+    {
+        if (image == null)
+        {
+            await SendResult(context, CommandResult.Failed(404, $"{area}.notFound", "There is no such image"));
+            return;
+        }
+        if (HasAlready(context, image.ETag, cacheControl)) return;
+        byte[] content;
+        try
+        {
+            content = await image.RenderAsync();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            await SendResult(context, CommandResult.Failed(404, $"{area}.notFound", "This image is gone"));
+            return;
+        }
+        catch (RenderBusyException ex)
+        {
+            await SendResult(context, Jobs.Busy(area, ex.Message));
+            return;
+        }
+        await SendJpeg(context, content, image.ETag, cacheControl);
     }
 
     public static async Task SendJpeg(IHttpContext context, byte[] image, string etag, string cacheControl)
