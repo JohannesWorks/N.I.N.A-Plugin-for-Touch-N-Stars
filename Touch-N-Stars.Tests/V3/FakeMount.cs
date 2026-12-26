@@ -25,6 +25,7 @@ internal sealed class FakeMount
                 case "get_AtPark": return Parked;
                 case "get_AtHome": return AtHome;
                 case "get_TrackingEnabled": return Tracking;
+                case "get_TrackingMode": return TrackingMode;
                 case "get_TargetCoordinates": return Target;
                 case "get_Id": return "Mount.Simulator";
                 case "Setpark": Calls.Enqueue("set park"); return null;
@@ -45,6 +46,10 @@ internal sealed class FakeMount
     public bool Parked { get; set; }
     public bool AtHome { get; set; }
     public bool Tracking { get; set; } = true;
+    public TrackingMode TrackingMode { get; set; } = TrackingMode.Lunar;
+
+    /// <summary>When the driver tells a new mode; null for never.</summary>
+    public TimeSpan? TracksAfter { get; set; } = TimeSpan.Zero;
     public Coordinates? Target { get; set; }
     public Coordinates Position { get; set; } = FakeRig.Position(0, 0);
 
@@ -89,7 +94,10 @@ internal sealed class FakeMount
                 return null;
             case "MoveAxis": Calls.Enqueue($"axis {args![0]} {args[1]}"); return null;
             case "GetCurrentPosition": return Position;
-            case "SetTrackingMode": Calls.Enqueue($"tracking {args![0]}"); return Answer;
+            case "SetTrackingMode":
+                Calls.Enqueue($"tracking {args![0]}");
+                if (TracksAfter is { } after) _ = Task.Delay(after).ContinueWith(_ => TrackingMode = (TrackingMode)args[0]!);
+                return Answer;
             case "Sync":
                 var place = (Coordinates)args![0]!;
                 Calls.Enqueue(string.Create(CultureInfo.InvariantCulture, $"sync {place.RADegrees:0.###} {place.Dec:0.###} {place.Epoch}"));

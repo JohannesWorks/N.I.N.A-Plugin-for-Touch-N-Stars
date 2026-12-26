@@ -47,6 +47,9 @@ internal sealed class MountCommands
     /// <summary>For a mount to say that it is parked or at home; NINA has waited for the next poll already.</summary>
     private static readonly TimeSpan ArrivesWithin = TimeSpan.FromSeconds(10);
 
+    /// <summary>For a driver to tell its new tracking mode. Less than <see cref="DriverCalls.Limit"/>.</summary>
+    private static readonly TimeSpan TracksWithin = TimeSpan.FromSeconds(6);
+
     /// <summary>After an abort. INDI reports a movement for 3 seconds after its end.</summary>
     private static readonly TimeSpan BrakesWithin = TimeSpan.FromSeconds(4);
 
@@ -305,11 +308,11 @@ internal sealed class MountCommands
         }
     }
 
-    private static async Task<bool> Becomes(Func<bool> condition, CancellationToken token)
+    private static async Task<bool> Becomes(Func<bool> condition, CancellationToken token, TimeSpan? within = null)
     {
         for (long began = Environment.TickCount64; !condition();)
         {
-            if (Environment.TickCount64 - began > ArrivesWithin.TotalMilliseconds) return false;
+            if (Environment.TickCount64 - began > (within ?? ArrivesWithin).TotalMilliseconds) return false;
             await Task.Delay(LookInterval, token).ConfigureAwait(false);
         }
         return true;
@@ -432,11 +435,14 @@ internal sealed class MountCommands
 
     // Settings
 
-    public Task<CommandResult> SetTrackingAsync(TrackingMode mode) => Change("tracking", DriverCalls.Limit, needsStanding: false, () =>
+    public Task<CommandResult> SetTrackingAsync(TrackingMode mode) => Change("tracking", DriverCalls.Limit, needsStanding: false, async () =>
     {
-        if (Info.TrackingModes is { Count: > 0 } modes && mode != TrackingMode.Stopped && !modes.Contains(mode)) return Task.FromResult(Devices.NotSupported(Topic, $"track with the mode {mode}"));
+        if (Info.TrackingModes is { Count: > 0 } modes && mode != TrackingMode.Stopped && !modes.Contains(mode)) return Devices.NotSupported(Topic, $"track with the mode {mode}");
         using ConnectErrors.Watch watch = errors.Listen(LogFiles);
-        return Task.FromResult(nina.Telescope.SetTrackingMode(mode) ? Devices.Done : CommandResult.Failed(500, $"{Topic}.failed", watch.OwnReason ?? "The mount did not take the tracking mode"));
+        // NINA asks the driver right afterwards and may still get the mode of before, as it keeps what a driver has said for a while
+        return nina.Telescope.SetTrackingMode(mode) || await Becomes(() => Device.TrackingMode == mode, default, TracksWithin).ConfigureAwait(false)
+            ? Devices.Done
+            : CommandResult.Failed(500, $"{Topic}.failed", watch.OwnReason ?? "The mount did not take the tracking mode");
     });
 
     /// <summary>Where the mount points now becomes its park position.</summary>

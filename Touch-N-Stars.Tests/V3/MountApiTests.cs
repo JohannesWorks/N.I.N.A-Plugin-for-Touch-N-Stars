@@ -872,9 +872,13 @@ public class MountApiTests : IAsyncLifetime
         foreach (string mode in new[] { "Sidereal", "Stopped" }) Assert.Equal(200, (await api.Put("mount/tracking", new() { ["mode"] = mode })).Status);
         RigApi.AssertError(await api.Put("mount/tracking", new() { ["mode"] = "Lunar" }), 501, "mount.notSupported");
         foreach (string mode in new[] { "Custom", "sidereal", "0", "" }) RigApi.AssertError(await api.Put("mount/tracking", new() { ["mode"] = mode }), 400, "request.invalid");
+        // NINA has asked the driver too early
         mount.Answer = false;
-        RigApi.AssertError(await api.Put("mount/tracking", new() { ["mode"] = "Sidereal" }), 500, "mount.failed");
-        Assert.Equal(["tracking Sidereal", "tracking Stopped", "tracking Sidereal"], mount.Calls);
+        mount.TracksAfter = TimeSpan.FromSeconds(1);
+        Assert.Equal(200, (await api.Put("mount/tracking", new() { ["mode"] = "Sidereal" })).Status);
+        mount.TracksAfter = null;
+        RigApi.AssertError(await api.Put("mount/tracking", new() { ["mode"] = "Stopped" }), 500, "mount.failed");
+        Assert.Equal(["tracking Sidereal", "tracking Stopped", "tracking Sidereal", "tracking Stopped"], mount.Calls);
     }
 
     [Fact]
