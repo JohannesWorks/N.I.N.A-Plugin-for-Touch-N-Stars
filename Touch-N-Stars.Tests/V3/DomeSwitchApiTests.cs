@@ -402,6 +402,28 @@ public sealed class DomeSwitchApiTests : IAsyncLifetime
         Assert.Equal(1, Calls.Count(call => call == "CloseShutter"));
     }
 
+    /// <summary>NINA would only wait for the end of the closing that was stopped, and send nothing.</summary>
+    [Theory]
+    [InlineData("CloseShutter", "dome/close", ShutterState.ShutterClosing)]
+    [InlineData("OpenShutter", "dome/open", ShutterState.ShutterOpening)]
+    public async Task The_shutter_is_not_moved_again_before_the_stop_has_had_its_effect(string call, string path, ShutterState moving)
+    {
+        KeepRunning(call);
+        string first = await api.StartJob(path);
+        await Task.Delay(300);
+        Rig.Dome.Info.ShutterStatus = moving;
+        Assert.Equal(200, (await api.Post("dome/stop")).Status);
+        lock (running) running.Clear();
+        string second = await api.StartJob(path);
+        await Task.Delay(700);
+        Assert.Equal("canceled", await StateOf(first));
+        Assert.Equal("running", await StateOf(second));
+        Assert.Equal(1, Calls.Count(name => name == call));
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterError;
+        RigApi.AssertSucceeded(await api.Ended(second));
+        Assert.Equal(2, Calls.Count(name => name == call));
+    }
+
     [Fact]
     public async Task A_stop_also_ends_a_closing_that_still_waits()
     {
@@ -521,6 +543,36 @@ public sealed class DomeSwitchApiTests : IAsyncLifetime
         RigApi.AssertFailed(await api.RunJob("dome/slew", new() { ["azimuth"] = 5 }), "dome.notConnected");
     }
 
+    /// <summary>NINA waits for the settle time of the profile when the shutter is closed.</summary>
+    [Fact]
+    public async Task A_closed_dome_may_turn_although_the_closing_has_not_quite_ended()
+    {
+        TaskCompletionSource<bool> settled = KeepRunning("CloseShutter");
+        string close = await api.StartJob("dome/close");
+        await RigApi.Until(() => Calls.Contains("CloseShutter"));
+        AssertFixture("dome.shutterClosing", 409, await api.Post("dome/slew", new() { ["azimuth"] = 5 }));
+        Rig.Dome.Info.ShutterStatus = ShutterState.ShutterClosed;
+        RigApi.AssertSucceeded(await api.RunJob("dome/slew", new() { ["azimuth"] = 5 }), """{"azimuth":5}""");
+        // Otherwise closing once more would be answered with "is running", and the roof would open after it
+        RigApi.AssertError(await api.Post("dome/open"), 409, "dome.busy", "dome.close is running");
+        settled.SetResult(true);
+        RigApi.AssertSucceeded(await api.Ended(close));
+    }
+
+    [Fact]
+    public async Task A_closing_replaces_an_opening_that_waits_for_a_home()
+    {
+        TaskCompletionSource<bool> homed = KeepRunning("FindHome");
+        await api.StartJob("dome/home");
+        await RigApi.Until(() => Calls.Contains("FindHome"));
+        string open = await api.StartJob("dome/open");
+        string close = await api.StartJob("dome/close");
+        homed.TrySetResult(true);
+        RigApi.AssertSucceeded(await api.Ended(close));
+        Assert.Equal("canceled", (string?)(await api.Ended(open))["state"]);
+        Assert.DoesNotContain("OpenShutter", Calls);
+    }
+
     [Fact]
     public async Task A_shutter_somebody_else_closes_is_left_alone()
     {
@@ -550,10 +602,16 @@ public sealed class DomeSwitchApiTests : IAsyncLifetime
         TaskCompletionSource<bool> home = KeepRunning("FindHome");
         string homing = await api.StartJob("dome/home");
         Assert.NotEqual("running", (string?)(await api.Ended(sync))["state"]);
-        RigApi.AssertError(await api.Post("dome/open"), 409, "dome.busy", "dome.home is running");
         await RigApi.Until(() => Calls.Contains("FindHome"));
+        // Its beginning may still stop the shutter
+        open = await api.StartJob("dome/open");
+        await Task.Delay(300);
+        Assert.Equal(1, Calls.Count(call => call == "OpenShutter"));
+        RigApi.AssertError(await api.Post("dome/home"), 409, "dome.busy", "dome.open is running");
         home.SetResult(true);
         RigApi.AssertSucceeded(await api.Ended(homing));
+        await RigApi.Until(() => Calls.Count(call => call == "OpenShutter") == 2);
+        RigApi.AssertSucceeded(await api.Ended(open));
         KeepRunning("FindHome").SetResult(false);
         RigApi.AssertFailed(await api.RunJob("dome/home"), "dome.notReached");
     }

@@ -27,12 +27,13 @@ internal sealed class FilterWheelCommands(Mediators nina, Jobs jobs, OtherUsers 
     public CommandResult ChangeFilter(int position)
     {
         // With offsets NINA moves the focuser along
-        string[] uses = nina.Profile.ActiveProfile.FocuserSettings?.UseFilterWheelOffsets == true ? [Topic, "focuser"] : [Topic];
+        bool movesFocuser = nina.Profile.ActiveProfile.FocuserSettings?.UseFilterWheelOffsets == true;
+        string[] uses = movesFocuser ? [Topic, "focuser"] : [Topic];
         return jobs.Start(new JobPlan(ChangeFilterJob, uses, job => ChangeAsync(position, job))
         {
             Timeout = Timeout,
             // One after the other, as in NINA: a wheel cannot be stopped halfway, and the last choice has to win
-            WaitsFor = [ChangeFilterJob]
+            WaitsFor = movesFocuser ? [ChangeFilterJob, FocuserCommands.MoveJob] : [ChangeFilterJob]
         }, () =>
         {
             if (!IsConnected) return Devices.NotConnected(Topic);

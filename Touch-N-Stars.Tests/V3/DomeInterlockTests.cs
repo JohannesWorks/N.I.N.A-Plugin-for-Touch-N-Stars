@@ -23,6 +23,8 @@ public sealed class DomeInterlockTests
     // Told to close, but nothing moves yet
     [InlineData(nameof(ShutterState.ShutterOpen), "close", Closing, Allowed, Closing, Closing, Closing, Closing)]
     [InlineData(nameof(ShutterState.ShutterClosing), "close", Closing, Allowed, Closing, Closing, Closing, Closing)]
+    // Closed already, NINA only waits for the settle time
+    [InlineData(nameof(ShutterState.ShutterClosed), "close", Allowed, Allowed, Allowed, NotOpen, Allowed, Allowed)]
     // Closes at the end. An opening and other motions are kept from it by the jobs
     [InlineData(nameof(ShutterState.ShutterOpen), "park", Allowed, Allowed, Allowed, Closing, Closing, Closing)]
     [InlineData(nameof(ShutterState.ShutterClosing), "park", Closing, Allowed, Closing, Closing, Closing, Closing)]

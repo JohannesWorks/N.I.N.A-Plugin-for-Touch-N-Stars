@@ -387,6 +387,30 @@ public sealed class DeviceApiTests : IAsyncLifetime
         Assert.Equal("canceled", (string?)(await api.Ended(id))["state"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task With_offsets_a_filter_change_waits_for_the_focuser(bool offsets)
+    {
+        Rig.FocuserSettings.UseFilterWheelOffsets = offsets;
+        var focuser = new Moving<int>(0);
+        Rig.Focuser.Command = (method, args) => method.Name == "MoveFocuser" ? focuser.Run(args![0], args[1]) : null;
+        bool turned = false;
+        Rig.FilterWheel.Command = (method, args) =>
+        {
+            if (method.Name != "ChangeFilter") return null;
+            turned = true;
+            return Task.FromResult((FilterInfo?)args![0]);
+        };
+        string move = await api.StartJob("focuser/move", new() { ["position"] = 5 });
+        string change = await api.StartJob("filterwheel/change-filter", new() { ["filter"] = 1 });
+        await Task.Delay(300);
+        Assert.Equal(!offsets, turned);
+        await api.Send("DELETE", $"jobs/{move}");
+        RigApi.AssertSucceeded(await api.Ended(change), """{"filter":1}""");
+        Assert.True(turned);
+    }
+
     [Fact]
     public async Task Filters_are_added_at_the_end_and_removed_by_position()
     {

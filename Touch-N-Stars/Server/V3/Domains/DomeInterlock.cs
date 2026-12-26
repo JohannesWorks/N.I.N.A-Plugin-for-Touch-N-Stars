@@ -30,7 +30,8 @@ internal static class DomeInterlock
     /// <summary>The code of the reason why not, null if it may.</summary>
     public static string Refuses(DomeIntent intent, DomeSituation now)
     {
-        bool closes = now.CloseJob || now.Shutter == ShutterState.ShutterClosing;
+        // Once it is closed the job only waits for the settle time of the profile
+        bool closes = (now.CloseJob && now.Shutter != ShutterState.ShutterClosed) || now.Shutter == ShutterState.ShutterClosing;
         // NINA closes the shutter of an ASCOM dome at the end of parking, and drivers of INDI can be set to do so
         bool closesOrWill = closes || (now.ParkJob && now.HasShutter);
         return intent switch

@@ -47,6 +47,12 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
     /// <summary>Some times the interval at which NINA asks the dome.</summary>
     private const int LooksForNews = 40;
 
+    /// <summary>One minute. A dome that does not listen to the stop may well take longer to close, and NINA follows it then.</summary>
+    private const int LooksForStop = 240;
+
+    /// <summary>The last stop command, until a shutter command has waited for its effect.</summary>
+    private Task lastStop;
+
     private DomeInfo Info => nina.Dome.GetInfo();
 
     private bool IsConnected => Info?.Connected == true;
@@ -92,7 +98,12 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
 
     // Shutter
 
-    public CommandResult Open() => jobs.Start(ShutterPlan(OpenJob, [Shutter, OpenOrPark], [], nina.Dome.OpenShutter),
+    /// <summary>
+    /// Waits for the end of a home, whose beginning may still stop the shutter. Never for a closing: closing once more would then be
+    /// answered with "is running", and the roof would open after it.
+    /// </summary>
+    public CommandResult Open() => jobs.Start(
+        ShutterPlan(OpenJob, [Shutter, OpenOrPark], [], nina.Dome.OpenShutter) with { WaitsFor = [HomeJob] },
         () => CheckShutter() ?? Refuse(DomeIntent.Open));
 
     /// <summary>
@@ -117,6 +128,7 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
         {
             await Task.Delay(LookInterval, job.Token).ConfigureAwait(false);
         }
+        await WaitForStop(job.Token).ConfigureAwait(false);
         await WaitForNews(job.Token).ConfigureAwait(false);
         // By the parking it has waited for
         if (!opening && ReadShutter() == ShutterState.ShutterClosed) return null;
@@ -138,6 +150,21 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
         job.Token.ThrowIfCancellationRequested();
         throw NotReached(now);
     });
+
+    /// <summary>
+    /// As long as a stopped shutter still says that it closes, NINA would not send another closing but wait for the end of that one, and
+    /// the roof would stay half open.
+    /// </summary>
+    private async Task WaitForStop(CancellationToken token)
+    {
+        if (Volatile.Read(ref lastStop) is not { } stop) return;
+        await stop.WaitAsync(token).ConfigureAwait(false);
+        for (int i = 0; i < LooksForStop && ReadShutter() is (ShutterState.ShutterOpening or ShutterState.ShutterClosing); i++)
+        {
+            await Task.Delay(LookInterval, token).ConfigureAwait(false);
+        }
+        Interlocked.CompareExchange(ref lastStop, null, stop);
+    }
 
     /// <summary>
     /// NINA does nothing if it believes that the shutter is there already. Right after another command that is what it was
@@ -268,7 +295,21 @@ internal sealed class DomeCommands(Mediators nina, Jobs jobs, DriverCalls driver
     /// Stops everything, whoever started it, the shutter and following the mount included. Not with NINA's own button: that
     /// waits for the end of following before it tells the dome, and could stop a roof that is told to close meanwhile.
     /// </summary>
-    public Task<CommandResult> StopAsync()
+    public async Task<CommandResult> StopAsync()
+    {
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref lastStop, sent.Task);
+        try
+        {
+            return await StopNowAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            sent.SetResult();
+        }
+    }
+
+    private Task<CommandResult> StopNowAsync()
     {
         jobs.CancelTypes(OpenJob, CloseJob, FollowJob, SlewJob, ParkJob, HomeJob, SyncJob);
         return drivers.RunAsync(Topic, async () =>
