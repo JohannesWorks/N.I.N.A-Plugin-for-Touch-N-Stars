@@ -7,6 +7,9 @@ using NINA.Equipment.Interfaces;
 using NINA.Sequencer;
 using NINA.Sequencer.Conditions;
 using NINA.Sequencer.Container;
+#if PINS
+using NINA.Sequencer.Logic;
+#endif
 using NINA.Sequencer.Mediator;
 using NINA.Sequencer.SequenceItem;
 using NINA.Sequencer.SequenceItem.Utility;
@@ -489,34 +492,49 @@ namespace TouchNStars.Server.Controllers
                 {
 #if PINS
                     // The global user symbols belong to the old sequence and must go before the new
-                    // one registers its own
-                    NINA.Sequencer.Logic.UserSymbol.ClearUserSymbols();
-                    var container = converter.Deserialize(jsonContent, filePath);
-#else
-                    var container = converter.Deserialize(jsonContent);
+                    // one registers its own. They come back when the new sequence does not become the
+                    // active one.
+                    var symbols = new UserSymbolBackup();
 #endif
-                    if (container == null)
-                        return;
-
-                    deserialized = true;
-
-                    // A saved target or template goes into a new sequence's target area, as in NINA
-                    ISequenceRootContainer root;
-                    string title;
-                    if (container is ISequenceRootContainer loadedRoot)
+                    ISequenceRootContainer root = null;
+                    try
                     {
-                        root = loadedRoot;
-                        title = Path.GetFileNameWithoutExtension(filePath);
-                    }
-                    else
-                    {
-                        root = CreateSequenceRoot(factory, container);
-                        title = root.SequenceTitle;
-                    }
+#if PINS
+                        UserSymbol.ClearUserSymbols();
+                        var container = converter.Deserialize(jsonContent, filePath);
+#else
+                        var container = converter.Deserialize(jsonContent);
+#endif
+                        if (container == null)
+                            return;
 
-                    sequenceMediator.SetAdvancedSequence(root);
-                    ResetIdCounterAndMap();
-                    FinishSequenceSwitch(root, title);
+                        deserialized = true;
+
+                        // A saved target or template goes into a new sequence's target area, as in NINA
+                        string title;
+                        if (container is ISequenceRootContainer loadedRoot)
+                        {
+                            root = loadedRoot;
+                            title = Path.GetFileNameWithoutExtension(filePath);
+                        }
+                        else
+                        {
+                            root = CreateSequenceRoot(factory, container);
+                            title = root.SequenceTitle;
+                        }
+
+                        sequenceMediator.SetAdvancedSequence(root);
+                        ResetIdCounterAndMap();
+                        FinishSequenceSwitch(root, title);
+                    }
+                    finally
+                    {
+#if PINS
+                        // A listener that throws after the switch leaves the new sequence active: it keeps its symbols
+                        if (root == null || !ReferenceEquals(GetMainContainer(), root))
+                            symbols.Restore();
+#endif
+                    }
                 });
 
                 if (!deserialized)
@@ -4590,6 +4608,34 @@ namespace TouchNStars.Server.Controllers
         }
 
 #if PINS
+        /// <summary>
+        /// The global variables and constants of the current sequence, taken before a load clears them.
+        /// </summary>
+        private sealed class UserSymbolBackup
+        {
+            private readonly KeyValuePair<string, UserSymbol>[] globals =
+                UserSymbol.SymbolCache.TryGetValue(UserSymbol.GlobalSymbols, out var symbols) ? symbols.ToArray() : [];
+            private readonly HashSet<ISequenceContainer> scopes = [.. UserSymbol.SymbolCache.Keys];
+
+            /// <summary>
+            /// Puts them back and drops what the sequence that was not loaded has registered until then.
+            /// </summary>
+            public void Restore()
+            {
+                foreach (var scope in UserSymbol.SymbolCache.Keys.Where(scope => !scopes.Contains(scope)))
+                    UserSymbol.SymbolCache.TryRemove(scope, out _);
+
+                if (globals.Length == 0)
+                    return;
+
+                var restored = new UserSymbol.SymbolDictionary();
+                foreach (var (name, symbol) in globals)
+                    restored.TryAdd(name, symbol);
+
+                UserSymbol.SymbolCache[UserSymbol.GlobalSymbols] = restored;
+            }
+        }
+
         /// <summary>
         /// As NINA's Sequence2VM after a load: refreshes the link state of the linked templates from
         /// the template library, and the content of those already filled. The others are filled when

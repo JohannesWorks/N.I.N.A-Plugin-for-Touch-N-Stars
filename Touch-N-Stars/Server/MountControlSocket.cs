@@ -1,11 +1,13 @@
 using EmbedIO.WebSockets;
 using NINA.Core.Enum;
 using NINA.Core.Utility;
+using NINA.Core.Utility.Notification;
 using NINA.Equipment.Equipment.MyTelescope;
 using NINA.INDI;
 using NINA.INDI.Devices;
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using TouchNStars.Server.Models;
@@ -146,7 +148,7 @@ public class MountControlSocket : WebSocketModule
                     // a pending dead-man stop has nothing left to do
                     _messageCount++;
                     _lastDirection = string.Empty;
-                    StopAll(mover);
+                    StopAll(mover.Move);
                 }
                 return new ApiResponse { Success = true, Response = "Stopped Move", StatusCode = 200, Type = "MountControl" };
             default:
@@ -197,20 +199,48 @@ public class MountControlSocket : WebSocketModule
 
                     // cleared first, so that a failed stop doesn't keep the next move from being sent
                     _lastDirection = string.Empty;
-                    StopAll(mover);
+                    StopAll(mover.Move);
                 }
             }
             catch (Exception ex)
             {
+                // no client waits for this stop, so the failure has no other way to the user
                 Logger.Error($"MountControlSocket dead-man stop failed: {ex}");
+                Notification.ShowError(ex.Message);
             }
         });
     }
 
-    private static void StopAll(Mover mover)
+    /// <summary>
+    /// Stops both axes at the same time, since a stop can wait seconds for the driver's answer. Throws after both ended
+    /// when one failed, with the messages of both when both did.
+    /// </summary>
+    internal static void StopAll(Action<TelescopeAxes, int> move)
     {
-        mover.Move(TelescopeAxes.Primary, 0);
-        mover.Move(TelescopeAxes.Secondary, 0);
+        var primary = Task.Run(() => move(TelescopeAxes.Primary, 0));
+        Exception secondaryError = null;
+        try
+        {
+            move(TelescopeAxes.Secondary, 0);
+        }
+        catch (Exception ex)
+        {
+            secondaryError = ex;
+        }
+
+        try
+        {
+            primary.GetAwaiter().GetResult();
+        }
+        catch (Exception primaryError) when (secondaryError != null)
+        {
+            throw new InvalidOperationException($"{primaryError.Message}. {secondaryError.Message}", new AggregateException(primaryError, secondaryError));
+        }
+
+        if (secondaryError != null)
+        {
+            ExceptionDispatchInfo.Throw(secondaryError);
+        }
     }
 
     private static ApiResponse Error(string error)
