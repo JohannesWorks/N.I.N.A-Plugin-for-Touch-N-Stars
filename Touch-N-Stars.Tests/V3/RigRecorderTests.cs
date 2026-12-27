@@ -1,4 +1,6 @@
 using System.Reflection;
+using NINA.Equipment.Interfaces.Mediator;
+using NINA.Image.Interfaces;
 using TouchNStars.Server.Services;
 using TouchNStars.Server.V3.Core;
 using TouchNStars.Server.V3.Domains;
@@ -171,10 +173,10 @@ public sealed class FlatRunOutcomeTests : IDisposable
 
     private static FlatRunRequest Request() => new() { Mode = "AutoExposure", Filters = [new FlatRunFilterConfig { FilterId = 0, Count = 1 }] };
 
-    private static MediatorsScope Rig(FakeRig rig)
+    private static MediatorsScope Rig(FakeRig rig, params object[] others)
     {
         rig.Camera.Info.IsExposing = false;
-        return new MediatorsScope(rig.Camera.Mediator, rig.FilterWheel.Mediator, rig.FlatDevice.Mediator, rig.Profile, rig.Images.Mediator, rig.Focuser.Mediator);
+        return new MediatorsScope([rig.Camera.Mediator, rig.FilterWheel.Mediator, rig.FlatDevice.Mediator, rig.Profile, rig.Images.Mediator, rig.Focuser.Mediator, .. others]);
     }
 
     [Fact]
@@ -193,19 +195,25 @@ public sealed class FlatRunOutcomeTests : IDisposable
     public async Task A_stopped_run_says_so_and_a_second_one_is_refused()
     {
         var rig = new FakeRig();
-        rig.FilterWheel.Command = (method, args) => method.Name != "ChangeFilter" ? null : Wait((CancellationToken)args![1]!);
-        using MediatorsScope scope = Rig(rig);
+        // NINA refuses the flat without it, and the run would be over before the stop
+        rig.Profiles.Active.ImageFileSettings.FilePath = Path.GetTempPath();
+        var exposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var imaging = InterfaceFake.Create<IImagingMediator>((method, args) =>
+            method.Name != "CaptureImage" ? null : Wait(args!.OfType<CancellationToken>().Single()));
+        using MediatorsScope scope = Rig(rig, imaging);
         (int status, string error) = FlatWizardService.Start(Request(), out Task<FlatRunOutcome> ended);
         Assert.True(status == 200, error);
         Assert.Null(FlatWizardService.Check(Request()).Error);
         Assert.Equal(409, FlatWizardService.Start(Request(), out Task<FlatRunOutcome> second).StatusCode);
         Assert.Null(second);
-        await Task.Delay(100);
+        await Task.WhenAny(exposing.Task, ended).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(ended.IsCompleted, ended.IsCompleted ? (await ended).ToString() : null);
         FlatWizardService.Stop();
         Assert.True((await ended.WaitAsync(TimeSpan.FromSeconds(30))).Stopped);
 
-        static async Task<NINA.Core.Model.Equipment.FilterInfo> Wait(CancellationToken token)
+        async Task<IExposureData> Wait(CancellationToken token)
         {
+            exposing.TrySetResult();
             await Task.Delay(Timeout.Infinite, token);
             return null!;
         }

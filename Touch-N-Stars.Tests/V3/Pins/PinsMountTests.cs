@@ -77,11 +77,18 @@ public sealed class PinsMountTests
         Assert.Contains($"<oneSwitch name=\"MOTION_{direction}\">On</oneSwitch>", move);
         Assert.Single(move.Split(">On<").Skip(1));
 
-        mount.Stop(MountAxis.Primary);
-        mount.Stop(MountAxis.Secondary);
+        Task stopping = Task.Run(() =>
+        {
+            mount.Stop(MountAxis.Primary);
+            mount.Stop(MountAxis.Secondary);
+        });
         string stop = await server.NextCommand();
         Assert.Contains($"name=\"{property}\"", stop);
         Assert.DoesNotContain(">On<", stop);
+        // PINS waits for it since 3.3.0.1074
+        (string first, string second) = axis == MountAxis.Primary ? ("MOTION_WEST", "MOTION_EAST") : ("MOTION_NORTH", "MOTION_SOUTH");
+        await server.Report(property, PropertyState.Ok, first, second, null);
+        await stopping;
         // Nothing for the axis that has not moved
         await server.AssertNoCommand();
     }
@@ -97,10 +104,13 @@ public sealed class PinsMountTests
         string? first = null;
         for (int i = 0; i < 3; i++)
         {
-            mount.Stop(MountAxis.Primary);
+            Task stopping = Task.Run(() => mount.Stop(MountAxis.Primary));
             string stop = await server.NextCommand();
             Assert.Equal(first ??= stop, stop);
             Assert.DoesNotContain(">On<", stop);
+            // Taken, but the mount still brakes
+            await server.Report("TELESCOPE_MOTION_WE", PropertyState.Busy, "MOTION_WEST", "MOTION_EAST", null);
+            await stopping;
         }
         await server.Report("TELESCOPE_MOTION_WE", PropertyState.Idle, "MOTION_WEST", "MOTION_EAST", null);
         mount.Stop(MountAxis.Primary);
@@ -115,7 +125,7 @@ public sealed class PinsMountTests
         mount.Move(MountAxis.Primary, 1, null);
         await server.NextCommand();
         INDIClient.Instance.Disconnect();
-        Assert.Throws<InvalidOperationException>(() => mount.Stop(MountAxis.Primary));
+        Assert.ThrowsAny<InvalidOperationException>(() => mount.Stop(MountAxis.Primary));
     }
 
     [Theory]
