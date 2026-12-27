@@ -1,6 +1,8 @@
 # Touch 'N' Stars
 
 ## 2.0.0.0
+- New contract `/api/v3`, USB drives: copy all new images or a selection to a stick and eject it, also on a Raspberry Pi without a desktop
+- New contract `/api/v3`, files: copy and move between folders, and quick thumbnails of FITS and XISF files
 - New contract `/api/v3`, camera: capture with saving, plate solving and a picture for the app, abort, cooling and warming over a time, settings, and the guide camera on PINS. A client's capture never ends the exposure of a sequence. Based on the ninaAPI v3 by Christian Palm (@christian-photo)
 - New contract `/api/v3`, images: list of the night, pictures and thumbnails in the size the app needs, renaming and deleting
 - New contract `/api/v3`, profile and application: read, switch, clone and remove profiles and set single values without losing one that N.I.N.A. has not saved yet, the horizon, plugins and the events of the night. API keys are never sent

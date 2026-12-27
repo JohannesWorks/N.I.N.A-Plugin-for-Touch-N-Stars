@@ -52,6 +52,8 @@ internal sealed class RigApi : IAsyncDisposable
     public FakeNinaLog Log { get; } = new();
     public FakeFlatRuns Flats { get; } = new();
 
+    public FakeUsbDrives Usb { get; } = new();
+
     /// <summary>The plugins of others.</summary>
     public FakeAssemblies Installed { get; private init; } = new();
 
@@ -63,6 +65,7 @@ internal sealed class RigApi : IAsyncDisposable
     public string Session { get; private set; } = "";
     public HttpClient Http => http;
     public ManualSlew ManualSlew => v3.ManualSlew;
+    internal FileCommands Files => v3.Files;
 
     /// <param name="rig">One that is already there, for a server that starts again.</param>
     /// <param name="mountTime">The clock of the stop of the mount.</param>
@@ -74,7 +77,7 @@ internal sealed class RigApi : IAsyncDisposable
         api.Rig.Camera.Info.IsExposing = false;
         api.http.BaseAddress = new Uri($"http://127.0.0.1:{TestPort.Free()}/");
         api.v3 = new V3Server(api.Rig.Mediators, new FakeDialogHost(), autofocusReports, devices => api.AsksPlugin ? V3Server.BusyReason(devices) : api.BusyReason, api.Log, api.Flats,
-            mountTime, jobsTime, api.Installed.Find);
+            mountTime, jobsTime, api.Installed.Find, api.Usb);
         api.server = api.v3.AddModules(new WebServer(o => o.WithUrlPrefix(api.http.BaseAddress.ToString()).WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule()));
         _ = api.server.RunAsync(api.lifetime.Token);

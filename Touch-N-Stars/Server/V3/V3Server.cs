@@ -51,6 +51,8 @@ internal sealed class V3Server : IDisposable
     private readonly SequenceCommands sequence;
     private readonly TppaCommands tppa;
     private readonly LivestackCommands livestack;
+    private readonly StorageCommands storage;
+    private readonly FileCommands files;
 
     /// <summary>The camera and, where there is one, the guide camera, by topic.</summary>
     private readonly Dictionary<string, CameraSlot> cameras;
@@ -64,7 +66,7 @@ internal sealed class V3Server : IDisposable
     /// <param name="findAssembly">Finds another plugin.</param>
     public V3Server(Mediators nina, IDialogHost dialogHost = null, string autofocusReports = null,
         Func<RigDevices, string> busyReason = null, INinaLog ninaLog = null, IFlatRuns flatRuns = null, TimeProvider mountTime = null, TimeProvider jobsTime = null,
-        Func<string, ForeignAssembly> findAssembly = null)
+        Func<string, ForeignAssembly> findAssembly = null, IUsbDrives usbDrives = null)
     {
         ninaLog ??= new NinaLog();
         // No errors: on PINS every ERROR in the log can sound the alarm
@@ -83,6 +85,12 @@ internal sealed class V3Server : IDisposable
         var tppaSource = new TppaSource(tppaPlugin, nina.MessageBroker, IsSequenceRunning, state, logWarning);
         var livestackPlugin = new LivestackPlugin(nina.MessageBroker, findAssembly);
         var livestackSource = new LivestackSource(livestackPlugin, state, logWarning);
+        usbDrives ??= UsbDrives.OfThisComputer();
+        string ImageFolder() => nina.Profile.ActiveProfile?.ImageFileSettings?.FilePath;
+        var storageSource = new StorageSource(usbDrives, ImageFolder, state, logWarning);
+        bool IsRigBusy() => IsSequenceRunning() || nina.Camera.GetInfo()?.IsExposing == true;
+        storage = new StorageCommands(usbDrives, storageSource, ImageFolder, IsRigBusy, jobs, logWarning);
+        files = new FileCommands(IsRigBusy, jobs);
         sources =
         [
             .. CreateSources(nina, state, logWarning),
@@ -94,6 +102,7 @@ internal sealed class V3Server : IDisposable
             new PluginsSource([tppaPlugin, livestackPlugin], state, logWarning),
             tppaSource,
             livestackSource,
+            storageSource,
             .. V3Platform.ApplicationSources(state, logWarning)
         ];
 
@@ -255,12 +264,17 @@ internal sealed class V3Server : IDisposable
             .Add(() => new SequenceCommandController(sequence, requests))
             .Add(() => new TppaCommandController(tppa, requests))
             .Add(() => new LivestackCommandController(livestack, requests))
+            .Add(() => new StorageController(storage, requests))
+            .Add(() => new FilesController(files, requests))
             .Add(() => new CameraController(cameras, requests))
             .Add(() => new EquipmentController(connections, extras, drivers, requests)))
         .WithModule(new EventSocketGuard("/ws/events"))
         .WithModule(new EventSocket("/ws/events", state)
             .HandleHttpException(V3Http.HandleHttpException)
             .HandleUnhandledException(V3Http.HandleException));
+
+    /// <summary>For the tests, which have only one drive.</summary>
+    internal FileCommands Files => files;
 
     public void Start()
     {

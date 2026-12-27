@@ -41,8 +41,8 @@ public sealed class V3ServerTests : IAsyncLifetime
         public string Fail() => throw new InvalidOperationException("driver gone");
     }
 
-    /// <summary>Dialogs, jobs, sequence, autofocus, flats, images, profile and three of other plugins, and on PINS messages and progress as well.</summary>
-    private static readonly int ApplicationTopics = ContractFixtures.Platform == "pins" ? 12 : 10;
+    /// <summary>Dialogs, jobs, sequence, autofocus, flats, images, profile, USB drives and three of other plugins, and on PINS messages and progress as well.</summary>
+    private static readonly int ApplicationTopics = ContractFixtures.Platform == "pins" ? 13 : 11;
 
     private readonly CancellationTokenSource lifetime = new();
     private readonly int port = TestPort.Free();
@@ -57,7 +57,7 @@ public sealed class V3ServerTests : IAsyncLifetime
         http.BaseAddress = new Uri($"http://127.0.0.1:{port}/");
         server = new WebServer(o => o.WithUrlPrefix($"http://127.0.0.1:{port}/").WithMode(HttpListenerMode.EmbedIO))
             .WithModule(new CustomHeaderModule());
-        v3 = new V3Server(rig.Mediators, autofocusReports: "no such folder");
+        v3 = new V3Server(rig.Mediators, autofocusReports: "no such folder", usbDrives: new FakeUsbDrives());
         server = v3.AddModules(server)
             .WithWebApi("/api", m => m.WithController(() => old))
             .WithWebApi("/broken", m => m.WithController<BrokenController>().HandleUnhandledException(V3Http.HandleException));
