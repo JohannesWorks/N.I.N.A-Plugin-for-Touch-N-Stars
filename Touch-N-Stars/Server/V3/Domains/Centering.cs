@@ -41,10 +41,11 @@ internal static class Centering
                 nina.PlateSolverFactory, nina.WindowFactory) { PositionAngle = angle }
             : new Center(nina.Profile, telescope, nina.Imaging, nina.FilterWheel, guider, nina.Dome, nina.DomeFollower, nina.PlateSolverFactory, nina.WindowFactory);
         instruction.Coordinates.Coordinates = target;
+        using var statusLine = new Devices.StatusLine(nina);
         try
         {
             // Not Run, which keeps the reason to itself
-            await instruction.Execute(new StepProgress(Devices.Progress(nina), report), token).ConfigureAwait(false);
+            await instruction.Execute(new StepProgress(statusLine, report), token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not (OperationCanceledException or JobFailedException) && !token.IsCancellationRequested && nina.Telescope.GetInfo()?.Connected == true)
         {

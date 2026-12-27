@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -87,6 +88,9 @@ internal sealed class ProfileCommands(Mediators nina, Jobs jobs, OtherUsers othe
             case "AstrometrySettings-Longitude": Profiles.ChangeLongitude((double)value); break;
             case "AstrometrySettings-Elevation": Profiles.ChangeElevation((double)value); break;
             case "AstrometrySettings-HorizonFilePath": return StoreHorizon((string)value);
+            // NINA watches these two folders and ends itself with an error that nobody catches if there is none
+            case "SequenceSettings-SequencerTargetsFolder" or "SequenceSettings-SequencerTemplatesFolder" when !Directory.Exists((string)value):
+                return CommandResult.Failed(409, $"{Topic}.folderNotFound", "The folder does not exist");
             default: setting.Set(value); break;
         }
         return null;

@@ -277,6 +277,19 @@ public class ProfileApiTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData("SequenceSettings-SequencerTargetsFolder")]
+    [InlineData("SequenceSettings-SequencerTemplatesFolder")]
+    public async Task A_folder_of_the_sequencer_has_to_exist(string path)
+    {
+        string folder = Directory.CreateTempSubdirectory("tns-targets").FullName;
+        await Stored(path, folder);
+        ContractCommands.AssertError(await Set(path, Path.Combine(folder, "none")), 409, "profile.folderNotFound");
+        RigApi.AssertError(await Set(path, ""), 409, "profile.folderNotFound");
+        await Stored(path, folder);
+        Directory.Delete(folder);
+    }
+
     [Fact]
     public async Task Profiles_are_added_cloned_and_removed()
     {

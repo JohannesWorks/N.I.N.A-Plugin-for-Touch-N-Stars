@@ -214,7 +214,8 @@ internal sealed class MountCommands
         bool canPark = Info.CanPark;
         // NINA ends every failure with this line, and also a success without a park position
         using ConnectErrors.Watch watch = errors.Listen(LogFiles, "Mount failed to park");
-        bool done = await telescope.ParkTelescope(Devices.Progress(nina), token).ConfigureAwait(false);
+        using var statusLine = new Devices.StatusLine(nina);
+        bool done = await telescope.ParkTelescope(statusLine, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         // Some drivers keep an error to themselves. Without a park position NINA says no although it worked
         bool reached = await Becomes(() => canPark ? Device.AtPark : !Device.TrackingEnabled, token).ConfigureAwait(false);
@@ -227,7 +228,8 @@ internal sealed class MountCommands
         // NINA would say for ever that it is on its way home
         if (Device.AtHome) return null;
         using ConnectErrors.Watch watch = errors.Listen(LogFiles);
-        bool done = await telescope.FindHome(Devices.Progress(nina), token).ConfigureAwait(false);
+        using var statusLine = new Devices.StatusLine(nina);
+        bool done = await telescope.FindHome(statusLine, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (done && await Becomes(() => Device.AtHome, token).ConfigureAwait(false)) return null;
         throw Failed("notReached", watch, "The mount does not say that it is at its home position");
@@ -238,7 +240,8 @@ internal sealed class MountCommands
     {
         if (!Device.AtPark) return null;
         using ConnectErrors.Watch watch = errors.Listen(LogFiles);
-        bool done = await telescope.UnparkTelescope(Devices.Progress(nina), token).ConfigureAwait(false);
+        using var statusLine = new Devices.StatusLine(nina);
+        bool done = await telescope.UnparkTelescope(statusLine, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (done && await Becomes(() => !Device.AtPark, token).ConfigureAwait(false)) return null;
         throw Failed("notReached", watch, "The mount says that it is still parked");

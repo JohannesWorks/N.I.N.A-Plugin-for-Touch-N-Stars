@@ -34,9 +34,36 @@ internal static class Devices
     /// <summary>Shows what a job does in the status bar of NINA, as if it had been started there.</summary>
     public static IProgress<ApplicationStatus> Progress(Mediators nina) => new Progress<ApplicationStatus>(status =>
     {
-        status.Source = "Touch 'N' Stars";
+        status.Source = Source;
         nina.ApplicationStatus?.StatusUpdate(status);
     });
+
+    private const string Source = "Touch 'N' Stars";
+
+    /// <summary>
+    /// The same for work that NINA may end without taking its last line back: what it does when it is canceled. After
+    /// <see cref="Dispose"/> nothing is shown any more, also not what comes late.
+    /// </summary>
+    public sealed class StatusLine(Mediators nina) : IProgress<ApplicationStatus>, IDisposable
+    {
+        private readonly object order = new();
+        private bool isOver;
+
+        public void Report(ApplicationStatus status) => Show(status, isLast: false);
+
+        public void Dispose() => Show(new ApplicationStatus { Status = "" }, isLast: true);
+
+        private void Show(ApplicationStatus status, bool isLast)
+        {
+            lock (order)
+            {
+                if (isOver) return;
+                isOver = isLast;
+                status.Source = Source;
+                nina.ApplicationStatus?.StatusUpdate(status);
+            }
+        }
+    }
 }
 
 /// <summary>

@@ -236,6 +236,27 @@ public class MountApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_centering_that_was_stopped_leaves_nothing_in_the_status_bar()
+    {
+        IProgress<ApplicationStatus>? progress = null;
+        Rig.Solver.Center = async (_, given, token) =>
+        {
+            progress = given;
+            given.Report(new ApplicationStatus { Status = "Slewing" });
+            await UntilCanceled(token);
+            return new PlateSolveResult();
+        };
+        string id = await api.StartJob("mount/slew", Target(center: true));
+        await RigApi.Until(() => progress != null);
+        await Stop();
+        await Ended(id);
+        // One that comes late
+        progress!.Report(new ApplicationStatus { Status = "Slewing" });
+        lock (Rig.StatusLines) Assert.Equal("", Rig.StatusLines.Last());
+        lock (Rig.StatusLines) Assert.Contains("Slewing", Rig.StatusLines);
+    }
+
+    [Fact]
     public async Task The_same_request_moves_the_mount_once()
     {
         JsonObject body = Target();

@@ -247,7 +247,7 @@ internal sealed class FakeRig
         [
             Camera.Mediator, Mount.Mediator, Focuser.Mediator, FilterWheel.Mediator, Rotator.Mediator, Dome.Mediator, Follower,
             Switch.Mediator, FlatDevice.Mediator, Weather.Mediator, SafetyMonitor.Mediator, Guider.Mediator, Profile, Images.Mediator,
-            Autofocus.Factory, Autofocus.Windows, Imaging.Mediator, Solver.Factory, Files.Factory, Broker
+            Autofocus.Factory, Autofocus.Windows, Imaging.Mediator, Solver.Factory, Files.Factory, Broker, StatusMediator()
         ];
 #if PINS
         GuideCamera = new FakeCamera(handler => InterfaceFake.Create<IGuideCameraMediator>(handler), "Guide camera") { TempChangeRunning = false };
@@ -262,6 +262,16 @@ internal sealed class FakeRig
     public static IEnumerable<string> Topics => new FakeRig().Devices.Keys;
 
     public Mediators Mediators { get; }
+
+    /// <summary>What the status bar of NINA showed, one after the other.</summary>
+    public List<string> StatusLines { get; } = new();
+
+    private NINA.WPF.Base.Interfaces.Mediator.IApplicationStatusMediator StatusMediator() =>
+        InterfaceFake.Create<NINA.WPF.Base.Interfaces.Mediator.IApplicationStatusMediator>((method, args) =>
+        {
+            if (method.Name == "StatusUpdate") lock (StatusLines) StatusLines.Add(((NINA.Core.Model.ApplicationStatus)args![0]!).Status ?? "");
+            return null;
+        });
 
     public FakeImages Images { get; } = new();
     public FakeImaging Imaging { get; } = new();
