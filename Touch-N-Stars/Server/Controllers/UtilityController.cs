@@ -213,7 +213,7 @@ public class UtilityController : WebApiController
         "en-GB", "en-US", "de-DE", "it-IT", "es-ES", "gl-ES",
         "zh-CN", "zh-HK", "zh-TW", "fr-FR", "ru-RU", "pl-PL",
         "nl-NL", "ja-JP", "tr-TR", "pt-PT", "el-GR", "cs-CZ",
-        "ca-ES", "nb-NO", "ko-KR"
+        "ca-ES", "nb-NO", "ko-KR", "uk-UA"
     ];
 
     [Route(HttpVerbs.Get, "/language")]

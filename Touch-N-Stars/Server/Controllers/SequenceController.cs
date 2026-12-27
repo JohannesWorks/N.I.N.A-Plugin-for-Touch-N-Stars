@@ -3268,7 +3268,7 @@ namespace TouchNStars.Server.Controllers
                         if (IsSimpleEditableType(finalProp.PropertyType))
                         {
                             var actual = finalProp.GetValue(currentObj);
-                            if (!SimpleValuesEqual(actual, convertedValue))
+                            if (!SimpleValuesEqual(actual, convertedValue) && !IsLeftToDefault(currentObj, finalProp, convertedValue))
                             {
                                 throw new Exception($"'{finalPropName}' did not accept the value, it is still '{actual}'");
                             }
@@ -3527,6 +3527,21 @@ namespace TouchNStars.Server.Controllers
             type = Nullable.GetUnderlyingType(type) ?? type;
             return type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal) ||
                    type == typeof(TimeSpan) || type == typeof(DateTime) || type == typeof(Guid);
+        }
+
+        /// <summary>
+        /// NINA 3.3 stores the value that stands for "that of the camera", such as a gain of -1, as an empty expression. The
+        /// property then answers with something else, although the value was taken.
+        /// </summary>
+        internal static bool IsLeftToDefault(object owner, PropertyInfo property, object value)
+        {
+            if (value is not (int or double)) return false;
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance;
+            var expression = owner.GetType().GetProperty(property.Name + "Expression", flags)?.GetValue(owner);
+            if (expression == null) return false;
+            object Read(string name) => expression.GetType().GetProperty(name, flags)?.GetValue(expression);
+            double number = Convert.ToDouble(value);
+            return Read("Definition") is "" && (Equals(Read("AutoValue"), number) || Equals(Read("Default"), number));
         }
 
         private static bool SimpleValuesEqual(object actual, object expected)

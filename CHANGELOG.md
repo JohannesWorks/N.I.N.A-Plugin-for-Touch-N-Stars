@@ -1,6 +1,11 @@
 # Touch 'N' Stars
 
 ## 2.0.0.0
+- fix(phd2): the PHD2 functions use the address and port of the profile. Before, they always used port 4400 plus instance number minus 1, so a stop could reach the wrong PHD2
+- fix(v3): the status line is empty again after a slew, parking or homing was stopped
+- New contract `/api/v3`, profile: the folders of the sequencer have to exist (`profile.folderNotFound`)
+- fix(sequence): gain and offset -1 (default of the camera) are no longer reported as an error
+- Reloading `/overview`, `/rig`, `/start`, `/pins` and `/polar-alignment` opens the app instead of a 404, and Ukrainian is accepted as language
 - New contract `/api/v3`, USB drives: copy all new images or a selection to a stick and eject it, also on a Raspberry Pi without a desktop
 - New contract `/api/v3`, files: copy and move between folders, and quick thumbnails of FITS and XISF files
 - New contract `/api/v3`, camera: capture with saving, plate solving and a picture for the app, abort, cooling and warming over a time, settings, and the guide camera on PINS. A client's capture never ends the exposure of a sequence. Based on the ninaAPI v3 by Christian Palm (@christian-photo)
