@@ -8,7 +8,8 @@ namespace TouchNStars.Server.V3.Domains;
 
 /// <summary>Copies one file after the other. A file with its real name is complete, whatever happens.</summary>
 /// <param name="isRigBusy">Whether something else needs the bus and the processor more.</param>
-internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token)
+/// <param name="readsAhead">Reads on while the target writes. Only for a target on another device: on the same one it would get in its own way.</param>
+internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token, bool readsAhead = false)
 {
     public const string PartSuffix = ".tns-part";
     private const int BlockSize = 1024 * 1024;
@@ -19,13 +20,16 @@ internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token)
 
     private readonly byte[] buffer = new byte[BlockSize];
     private long lastAsked;
-    private bool rigIsBusy;
+    private volatile bool rigIsBusy;
+    private Task ahead = Task.CompletedTask;
 
     /// <param name="size">The file is not copied if it has another one meanwhile.</param>
     /// <param name="progress">Gets the bytes of this file that are done.</param>
+    /// <param name="next">The file that is copied after this one, if there is one.</param>
     /// <returns>False if the source could not be read. Whatever is wrong with the target is thrown.</returns>
-    public async Task<bool> CopyAsync(string from, string folder, string name, long size, Action<long> progress)
+    public async Task<bool> CopyAsync(string from, string folder, string name, long size, Action<long> progress, string next = null)
     {
+        await ahead;
         FileStream source;
         DateTime changedAt;
         try
@@ -48,6 +52,7 @@ internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token)
                 await using (var target = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1, useAsync: true))
                 {
                     complete = await CopyAsync(source, target, progress) && target.Length == size;
+                    if (next != null) ReadAhead(next, 0);
                     if (complete) target.Flush(flushToDisk: true);
                 }
                 if (complete) File.Move(part, to);
@@ -81,12 +86,35 @@ internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token)
             done += length;
             if (done - flushed >= FlushAfter)
             {
+                ReadAhead(source.Name, done);
                 target.Flush(flushToDisk: true);
                 flushed = done;
+                await ahead;
             }
             progress(done);
             await MakeWayAsync(length, started);
         }
+    }
+
+    /// <summary>Has the system read what is copied next, so that it is in memory when its turn comes. Reads no more than one flush writes.</summary>
+    private void ReadAhead(string path, long offset)
+    {
+        if (!readsAhead || rigIsBusy) return;
+        ahead = Task.Run(async () =>
+        {
+            try
+            {
+                await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, useAsync: true);
+                file.Position = offset;
+                byte[] unused = new byte[BlockSize];
+                for (int read = 0, length = 1; read < FlushAfter && length > 0 && !rigIsBusy; read += length)
+                    length = await file.ReadAsync(unused, token);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                // Copying the file finds out itself
+            }
+        });
     }
 
     private async Task MakeWayAsync(int length, long started)

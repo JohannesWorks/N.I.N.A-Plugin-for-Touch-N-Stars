@@ -29,7 +29,7 @@ internal sealed class DriveCopy(string drive, CopyPlan plan, Func<bool> isPlugge
     private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan ReportInterval = TimeSpan.FromMilliseconds(500);
 
-    private readonly FileCopier copier = new(isRigBusy, context.Token);
+    private readonly FileCopier copier = new(isRigBusy, context.Token, readsAhead: true);
     private readonly long totalBytes = plan.Bytes;
     private long lastFlush = Stopwatch.GetTimestamp();
     private long lastReport;
@@ -41,15 +41,17 @@ internal sealed class DriveCopy(string drive, CopyPlan plan, Func<bool> isPlugge
     public async Task RunAsync()
     {
         string folder = null;
-        foreach (PlannedFile file in plan.Files)
+        for (int i = 0; i < plan.Files.Count; i++)
         {
+            PlannedFile file = plan.Files[i];
+            string next = i + 1 < plan.Files.Count ? plan.Files[i + 1].Source : null;
             context.Token.ThrowIfCancellationRequested();
             Report(file, Bytes, now: folder == null);
             try
             {
                 if (!isPluggedIn()) throw PulledOut();
                 if (folder != file.Folder) PrepareFolder(folder = file.Folder);
-                if (await copier.CopyAsync(file.Source, file.Folder, file.Name, file.Size, done => Report(file, Bytes + done)))
+                if (await copier.CopyAsync(file.Source, file.Folder, file.Name, file.Size, done => Report(file, Bytes + done), next))
                 {
                     Files++;
                     Bytes += file.Size;

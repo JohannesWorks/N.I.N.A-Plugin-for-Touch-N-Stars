@@ -147,6 +147,27 @@ public sealed class StorageApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReadingAheadChangesNothingInTheFiles()
+    {
+        // Longer than two flushes, so that it is read ahead within the file and from one file to the next
+        byte[] large = new byte[150 * 1024 * 1024 + 7], small = new byte[3 * 1024 * 1024 + 1];
+        new Random(1).NextBytes(large);
+        new Random(2).NextBytes(small);
+        foreach (string name in new[] { "a.fits", "b.fits", "c.fits" }) Image(name);
+        File.WriteAllBytes(Path.Combine(Images, "a.fits"), small);
+        File.WriteAllBytes(Path.Combine(Images, "b.fits"), large);
+        File.WriteAllBytes(Path.Combine(Images, "c.fits"), small);
+        foreach (string name in new[] { "a.fits", "b.fits", "c.fits" })
+            File.SetLastWriteTimeUtc(Path.Combine(Images, name), new DateTime(2026, 12, 25, 21, 30, 0, DateTimeKind.Utc));
+        await Plug();
+
+        RigApi.AssertSucceeded(await api.RunJob("storage/copy", Body()), Result(3, large.Length + 2L * small.Length));
+        Assert.True(large.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(Copied, "b.fits"))));
+        foreach (string name in new[] { "a.fits", "c.fits" })
+            Assert.True(small.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(Copied, name))));
+    }
+
+    [Fact]
     public async Task NothingOnTheDriveIsOverwritten()
     {
         Image("a.fits", "new one");
