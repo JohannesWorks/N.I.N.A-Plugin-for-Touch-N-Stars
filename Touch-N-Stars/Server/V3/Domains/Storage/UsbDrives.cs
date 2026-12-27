@@ -25,6 +25,9 @@ internal sealed record UsbDrive(string Key, string Name, string Path, string Fil
 /// <summary>The drive could not be ejected because a program still uses it.</summary>
 internal sealed class DriveInUseException(string message) : Exception(message);
 
+/// <summary>This computer cannot eject the drive, whoever uses it.</summary>
+internal sealed class DriveNotEjectableException(string message) : Exception(message);
+
 /// <summary>The USB drives of this computer. Every method may block.</summary>
 internal interface IUsbDrives
 {
@@ -34,10 +37,10 @@ internal interface IUsbDrives
     /// <summary>Mounts one that nobody else has mounted. Throws if that does not work.</summary>
     Task MountAsync(UsbDrive drive);
 
-    /// <summary>Writes what is outstanding, without unmounting.</summary>
+    /// <summary>Writes what is outstanding, without unmounting. Throws if that did not work.</summary>
     void Flush(UsbDrive drive);
 
-    /// <summary>Writes what is outstanding and unmounts. Throws <see cref="DriveInUseException"/> if it is in use.</summary>
+    /// <summary>Writes what is outstanding and unmounts. Throws <see cref="DriveInUseException"/> if it is in use, <see cref="DriveNotEjectableException"/> if it never works.</summary>
     Task EjectAsync(UsbDrive drive, CancellationToken token);
 }
 

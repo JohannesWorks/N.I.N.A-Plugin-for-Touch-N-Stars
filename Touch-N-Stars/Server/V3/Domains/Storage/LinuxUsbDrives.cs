@@ -179,8 +179,8 @@ internal sealed partial class LinuxUsbDrives(string root = "/") : IUsbDrives
             string[] theirs = sides[1].Split(' ');
             bool readOnly = IsReadOnly(ours[5]) || (theirs.Length > 2 && IsReadOnly(theirs[2]));
             string device = ours[2];
-            // ntfs-3g and others in user space have a number of their own
-            if (theirs[0].StartsWith("fuse") && theirs.Length > 1 && Text(Path.Combine(root, "sys/class/block", Path.GetFileName(theirs[1])), "dev") is { } real) device = real;
+            // ntfs-3g and others in user space have a number of their own, and so has btrfs
+            if (theirs.Length > 1 && theirs[1].StartsWith("/dev/") && Text(Path.Combine(root, "sys/class/block", Path.GetFileName(theirs[1])), "dev") is { } real) device = real;
             yield return new Mount(device, UnescapeOctal(ours[4]), readOnly, theirs[0]);
         }
 
@@ -219,10 +219,10 @@ internal sealed partial class LinuxUsbDrives(string root = "/") : IUsbDrives
     [DllImport("libc")]
     private static extern uint geteuid();
 
-    [DllImport("libc")]
+    [DllImport("libc", SetLastError = true)]
     private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
 
-    [DllImport("libc")]
+    [DllImport("libc", SetLastError = true)]
     private static extern int syncfs(int file);
 
     [DllImport("libc")]
@@ -248,13 +248,13 @@ internal sealed partial class LinuxUsbDrives(string root = "/") : IUsbDrives
 
     public void Flush(UsbDrive drive) => FlushFileSystem(drive.Path);
 
-    /// <summary>Writes everything that is outstanding on the drive this folder is on, also the names of the files.</summary>
+    /// <summary>Writes everything that is outstanding on the drive this folder is on, also the names of the files. Throws if that did not work.</summary>
     public static void FlushFileSystem(string path)
     {
         int folder = open(path, 0);
-        if (folder < 0) return;
-        _ = syncfs(folder);
-        _ = close(folder);
+        int error = folder < 0 || syncfs(folder) != 0 ? Marshal.GetLastPInvokeError() : 0;
+        if (folder >= 0) _ = close(folder);
+        if (error != 0) throw new IOException($"The drive could not be written to: {Marshal.GetPInvokeErrorMessage(error)}", error);
     }
 
     public async Task EjectAsync(UsbDrive drive, CancellationToken token)

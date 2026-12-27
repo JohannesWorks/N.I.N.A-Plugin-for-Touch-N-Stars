@@ -92,7 +92,16 @@ internal sealed class StorageCommands(
     {
         context.Report(new CopyProgress(id, "checking"));
         if (source.Find(id) is not { Drive: { Path: not null } drive }) throw new JobFailedException("storage.notFound", "The drive was pulled out");
-        CopyPlan plan = CopyPlan.Create(imageFolder(), paths, drive, DateTime.UtcNow, context.Token);
+        bool IsPluggedIn() => source.Find(id)?.Drive.Path == drive.Path;
+        CopyPlan plan;
+        try
+        {
+            plan = CopyPlan.Create(imageFolder(), paths, drive, DateTime.UtcNow, context.Token);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && !IsPluggedIn())
+        {
+            throw new JobFailedException("storage.notFound", "The drive was pulled out");
+        }
         int noRoom = 0;
         if (plan.Room > drive.FreeBytes)
         {
@@ -100,15 +109,16 @@ internal sealed class StorageCommands(
             if (!fill || plan.Files.Count == 0) throw new JobFailedException("storage.notEnoughSpace", $"Only {drive.FreeBytes} bytes are free");
         }
 
-        var copy = new DriveCopy(id, plan, () => source.Find(id)?.Drive.Path == drive.Path, () => drives.Flush(drive), isRigBusy, context);
+        var copy = new DriveCopy(id, plan, IsPluggedIn, () => drives.Flush(drive), isRigBusy, context);
         try
         {
             await copy.RunAsync();
         }
-        finally
+        catch
         {
-            // Also when it was canceled: what was copied stays
-            drives.Flush(drive);
+            // What was copied stays, also when it was canceled
+            TryFlush(drive);
+            throw;
         }
         bool ejected = false;
         // Whoever comes back for it has to find it complete
@@ -128,24 +138,38 @@ internal sealed class StorageCommands(
         return new CopyResult(id, copy.Files, copy.Bytes, plan.Present, plan.TooLarge, noRoom, plan.Unreadable + copy.Failed, ejected);
     }
 
+    private void TryFlush(UsbDrive drive)
+    {
+        try
+        {
+            drives.Flush(drive);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logWarning($"v3: the rest could not be written to the USB drive: {ex.Message}");
+        }
+    }
+
     private async Task EjectAsync(string id, UsbDrive drive, CancellationToken token)
     {
         // Nobody may be looking through it
         await oneReader.WaitAsync(token);
+        source.SetEjecting(id, true);
         try
         {
             await drives.EjectAsync(drive, token);
+            source.MarkEjected(id);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             if (source.Find(id) == null) throw new JobFailedException("storage.notFound", "The drive was pulled out");
-            throw new JobFailedException("storage.inUse", ex.Message);
+            throw new JobFailedException(ex is DriveNotEjectableException ? "storage.notEjectable" : "storage.inUse", ex.Message);
         }
         finally
         {
+            source.SetEjecting(id, false);
             oneReader.Release();
         }
-        source.MarkEjected(id);
     }
 
     private CommandResult Refuse(string id, IReadOnlyList<string> paths, out UsbDrive drive)

@@ -298,6 +298,8 @@ internal sealed class V3Server : IDisposable
         // First of all, the mount must not go on moving because of a client that steers it
         ManualSlew.Dispose();
         (slewableMount as IDisposable)?.Dispose();
+        // The next server would not know of them and could start a second one
+        jobs.CancelTypes("storage.copy", "files.copy", "files.move");
         sources.ForEach(source => source.Dispose());
         state.Dispose();
     }

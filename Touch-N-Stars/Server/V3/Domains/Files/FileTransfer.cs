@@ -26,7 +26,7 @@ internal sealed record TransferResult([property: JsonPropertyName("done")] int D
 internal sealed class FileTransfer(
     IReadOnlyList<string> paths, string target, bool move, Func<bool> isRigBusy, JobContext context, Action<string, string> moveEntry)
 {
-    private sealed record Item(string Source, string Folder, string Name, long Size);
+    private sealed record Item(string Source, string Folder, string Name, long Size, DateTime ChangedAt);
 
     /// <summary>A chosen file or folder that has to be copied.</summary>
     private sealed class Entry
@@ -114,10 +114,14 @@ internal sealed class FileTransfer(
     private Entry Read(string path, string name, bool isFolder)
     {
         var entry = new Entry { Path = path };
-        if (isFolder) ReadFolder(entry, new DirectoryInfo(path), Path.Combine(target, name));
-        else entry.Items.Add(new Item(path, target, name, new FileInfo(path).Length));
+        FileSystemInfo info = isFolder ? new DirectoryInfo(path) : new FileInfo(path);
+        if (info.LinkTarget != null) entry.Failed = true;
+        else if (info is DirectoryInfo folder) ReadFolder(entry, folder, Path.Combine(target, name));
+        else entry.Items.Add(ItemOf((FileInfo)info, target, name));
         return entry;
     }
+
+    private static Item ItemOf(FileInfo file, string folder, string name) => new(file.FullName, folder, name, file.Length, file.LastWriteTimeUtc);
 
     private void ReadFolder(Entry entry, DirectoryInfo source, string folder)
     {
@@ -138,7 +142,7 @@ internal sealed class FileTransfer(
             // A link can lead back to where it is. It is not copied, so the original has to stay
             if (info.LinkTarget != null) entry.Failed = true;
             else if (info is DirectoryInfo next) ReadFolder(entry, next, Path.Combine(folder, next.Name));
-            else entry.Items.Add(new Item(info.FullName, folder, info.Name, ((FileInfo)info).Length));
+            else entry.Items.Add(ItemOf((FileInfo)info, folder, info.Name));
         }
     }
 
@@ -152,12 +156,13 @@ internal sealed class FileTransfer(
         long bytes = 0;
         foreach (Entry entry in entries)
         {
-            entry.Folders.ForEach(folder => Directory.CreateDirectory(folder));
+            string[] refused = entry.Folders.Where(folder => !TryCreate(folder)).ToArray();
+            if (refused.Length > 0) entry.Failed = true;
             foreach (Item item in entry.Items)
             {
                 context.Token.ThrowIfCancellationRequested();
                 Report(item, bytes);
-                if (!await copier.CopyAsync(item.Source, item.Folder, item.Name, item.Size, done => Report(item, bytes + done))) entry.Failed = true;
+                if (refused.Contains(item.Folder) || !await CopyItemAsync(item, done => Report(item, bytes + done))) entry.Failed = true;
                 files++;
                 bytes += item.Size;
             }
@@ -173,18 +178,58 @@ internal sealed class FileTransfer(
         }
     }
 
-    /// <summary>Only what was copied: a folder may have got something new meanwhile.</summary>
+    /// <returns>False if the target cannot have a folder of this name.</returns>
+    private static bool TryCreate(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            return true;
+        }
+        catch (IOException ex) when (FileCopier.IsNameRefused(ex))
+        {
+            return false;
+        }
+    }
+
+    private async Task<bool> CopyItemAsync(Item item, Action<long> progress)
+    {
+        try
+        {
+            return await copier.CopyAsync(item.Source, item.Folder, item.Name, item.Size, progress);
+        }
+        catch (IOException ex) when (FileCopier.IsNameRefused(ex))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Only what was copied, and as it was copied: that can be hours ago. A folder may have got something new meanwhile, and a
+    /// file may have been written again.
+    /// </summary>
     private static void Remove(Entry entry)
     {
         try
         {
-            entry.Items.ForEach(item => File.Delete(item.Source));
-            if (Directory.Exists(entry.Path)) RemoveEmpty(entry.Path);
+            foreach (Item item in entry.Items)
+            {
+                if (IsUnchanged(item)) File.Delete(item.Source);
+                else entry.Failed = true;
+            }
+            if (!entry.Failed && Directory.Exists(entry.Path)) RemoveEmpty(entry.Path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             entry.Failed = true;
         }
+    }
+
+    private static bool IsUnchanged(Item item)
+    {
+        // Fails while somebody has it open to write; Windows tells the size of such a file only afterwards
+        using var file = new FileStream(item.Source, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return file.Length == item.Size && File.GetLastWriteTimeUtc(item.Source) == item.ChangedAt;
     }
 
     private static void RemoveEmpty(string folder)

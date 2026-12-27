@@ -119,6 +119,48 @@ public sealed class FilesApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALinkIsNotMovedWithWhatItPointsTo()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Write("real/a.fits");
+        File.CreateSymbolicLink(Path.Combine(root, "link"), Path.Combine(root, "real"));
+        OtherDrive();
+        RigApi.AssertSucceeded(await api.RunJob("files/move", Body("archive", "link")), Result(0, 1));
+        Assert.True(File.Exists(Path.Combine(root, "real/a.fits")));
+    }
+
+    [Fact]
+    public async Task AFileWrittenAgainAfterItWasCopiedStays()
+    {
+        string path = Write("a.fits", "old");
+        File.SetLastWriteTimeUtc(path, new DateTime(2026, 12, 25, 21, 30, 0, DateTimeKind.Utc));
+        // Asked once the content was copied
+        bool Rewrite()
+        {
+            File.WriteAllText(path, "new");
+            return false;
+        }
+        var transfer = new FileTransfer([path], Target, true, Rewrite, new JobContext(CancellationToken.None, _ => { }), (_, _) => throw new IOException("other drive", OperatingSystem.IsWindows() ? unchecked((int)0x80070011) : 18));
+        Assert.Equal(new TransferResult(0, 1), await transfer.RunAsync());
+        Assert.Equal("new", File.ReadAllText(path));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(Target, "a.fits")));
+    }
+
+    [Fact]
+    public async Task ANameTheTargetCannotHaveDoesNotStopTheOthers()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        // With the suffix of an unfinished file it is longer than 255 characters
+        string longName = $"night/{new string('x', 245)}.fits";
+        Write(longName);
+        Write("night/z.fits");
+        OtherDrive();
+        RigApi.AssertSucceeded(await api.RunJob("files/move", Body("archive", "night")), Result(0, 1));
+        Assert.True(File.Exists(Path.Combine(root, longName)));
+        Assert.True(File.Exists(Path.Combine(Target, "night/z.fits")));
+    }
+
+    [Fact]
     public async Task WhatCannotWorkIsRefused()
     {
         Write("night/M31/a.fits");

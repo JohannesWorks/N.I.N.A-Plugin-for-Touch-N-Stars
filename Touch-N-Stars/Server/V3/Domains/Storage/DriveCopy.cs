@@ -51,7 +51,7 @@ internal sealed class DriveCopy(string drive, CopyPlan plan, Func<bool> isPlugge
             {
                 if (!isPluggedIn()) throw PulledOut();
                 if (folder != file.Folder) PrepareFolder(folder = file.Folder);
-                if (await copier.CopyAsync(file.Source, file.Folder, file.Name, file.Size, done => Report(file, Bytes + done), next))
+                if (await TryCopyAsync(file, next))
                 {
                     Files++;
                     Bytes += file.Size;
@@ -68,6 +68,26 @@ internal sealed class DriveCopy(string drive, CopyPlan plan, Func<bool> isPlugge
             {
                 throw await ExplainAsync(ex);
             }
+        }
+        try
+        {
+            flush();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw await ExplainAsync(ex);
+        }
+    }
+
+    private async Task<bool> TryCopyAsync(PlannedFile file, string next)
+    {
+        try
+        {
+            return await copier.CopyAsync(file.Source, file.Folder, file.Name, file.Size, done => Report(file, Bytes + done), next);
+        }
+        catch (IOException ex) when (FileCopier.IsNameRefused(ex))
+        {
+            return false;
         }
     }
 

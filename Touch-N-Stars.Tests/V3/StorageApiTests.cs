@@ -297,6 +297,37 @@ public sealed class StorageApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ADriveThisComputerCannotEjectIsNamedAsSuch()
+    {
+        await Plug();
+        api.Usb.EjectFails = new DriveNotEjectableException("Access is denied");
+        RigApi.AssertFailed(await api.RunJob("storage/eject", new JsonObject { ["drive"] = Id() }), "storage.notEjectable", "Access is denied");
+    }
+
+    [Fact]
+    public async Task WithoutTheLastFlushNothingIsCalledCopied()
+    {
+        Image("a.fits", "1");
+        await Plug();
+        api.Usb.FlushFails = new IOException("Input/output error");
+        Assert.Equal("failed", (string?)(await api.RunJob("storage/copy", Body(eject: true)))["state"]);
+        Assert.Equal("ready", await DriveState());
+    }
+
+    [Fact]
+    public async Task TheDriveWithTheImagesIsNotOfferedBehindALinkEither()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(Path.Combine(Stick, "Images"));
+        File.CreateSymbolicLink(Path.Combine(root, "disk"), Stick);
+        File.CreateSymbolicLink(Path.Combine(root, "link"), Path.Combine(root, "disk", "Images"));
+        api.Rig.Profiles.Active.ImageFileSettings.FilePath = Path.Combine(root, "link");
+        api.Usb.Plug(Drive(), Drive(Images) with { Key = "sdb1/8", Name = "OTHER" });
+        await RigApi.Until(async () => (await Topic())["drives"]!.AsArray().Count > 0);
+        Assert.Equal("OTHER", (string?)Assert.Single((await Topic())["drives"]!.AsArray())!["name"]);
+    }
+
+    [Fact]
     public async Task WhatCannotWorkIsRefused()
     {
         RigApi.AssertError(await api.Post("storage/copy", new JsonObject { ["drive"] = "nothing" }), 404, "storage.notFound");
@@ -375,6 +406,23 @@ public sealed class StorageSourceTests : IDisposable
     }
 
     [Fact]
+    public void ItIsNotMountedAgainBetweenUnmountingAndTheEndOfTheJob()
+    {
+        usb.Plug(unmounted with { Path = "/media/pi/ASTRO", CanWrite = true });
+        Assert.Equal("ready", State());
+        time.Advance(TimeSpan.FromSeconds(60));
+        source.SetEjecting("b1f0c2d4e6a8-1", true);
+        usb.Plug(unmounted);
+        time.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal("ready", State());
+        source.MarkEjected("b1f0c2d4e6a8-1");
+        source.SetEjecting("b1f0c2d4e6a8-1", false);
+        time.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal("ejected", State());
+        Assert.Equal(0, usb.Mounted);
+    }
+
+    [Fact]
     public void WhatWasEjectedIsNotMountedAgain()
     {
         usb.Plug(unmounted with { Path = "/media/pi/ASTRO", CanWrite = true });
@@ -446,6 +494,16 @@ public sealed class LinuxUsbDrivesTests : IDisposable
         Assert.Equal(uint.MaxValue, drive.LargestFile);
         // The folder does not exist on this computer
         Assert.False(drive.CanWrite);
+    }
+
+    [Fact]
+    public void ABtrfsStickIsFoundThoughItsMountHasANumberOfItsOwn()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Device("sda", "8:0", Usb, isPartition: false);
+        Device("sda1", "8:1", Usb);
+        Write("proc/self/mountinfo", "249 26 0:52 / /media/pi/ASTRO rw shared:199 - btrfs /dev/sda1 rw,subvol=/\n");
+        Assert.Equal("/media/pi/ASTRO", Assert.Single(Read()).Path);
     }
 
     [Theory]

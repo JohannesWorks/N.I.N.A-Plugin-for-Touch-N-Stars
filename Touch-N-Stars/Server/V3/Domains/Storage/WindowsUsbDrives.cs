@@ -63,7 +63,13 @@ internal sealed class WindowsUsbDrives : IUsbDrives
     public async Task EjectAsync(UsbDrive drive, CancellationToken token)
     {
         using SafeFileHandle volume = CreateFile(Device(drive.Key), GenericReadWrite, ShareReadWrite, 0, OpenExisting, 0, 0);
-        if (volume.IsInvalid) throw new Win32Exception();
+        if (volume.IsInvalid)
+        {
+            const int accessDenied = 5;
+            var error = new Win32Exception();
+            // Only an administrator may do it with a USB disk
+            throw error.NativeErrorCode == accessDenied ? new DriveNotEjectableException(error.Message) : error;
+        }
         FlushFileBuffers(volume);
         for (int attempt = 0; !Control(volume, LockVolume); attempt++)
         {
@@ -73,7 +79,7 @@ internal sealed class WindowsUsbDrives : IUsbDrives
         if (!Control(volume, DismountVolume)) throw new Win32Exception();
         DeviceIoControl(volume, MediaRemoval, [0], 1, null, 0, out _, 0);
         // A USB disk is no removable medium; Windows can only take the whole device away
-        if (!Control(volume, EjectMedia)) throw new DriveInUseException($"Windows cannot eject this drive: {new Win32Exception().Message}");
+        if (!Control(volume, EjectMedia)) throw new DriveNotEjectableException($"Windows cannot eject this drive: {new Win32Exception().Message}");
     }
 
     private static string Device(string root) => @"\\.\" + root.TrimEnd('\\');

@@ -44,7 +44,7 @@ internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token, 
 
         string part = Path.Combine(folder, $".{name}{PartSuffix}");
         string to = Path.Combine(folder, name);
-        bool complete = false;
+        bool complete = false, renamed = false;
         await using (source)
         {
             try
@@ -56,10 +56,11 @@ internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token, 
                     if (complete) target.Flush(flushToDisk: true);
                 }
                 if (complete) File.Move(part, to);
+                renamed = complete;
             }
             finally
             {
-                if (!complete) TryDelete(part);
+                if (!renamed) TryDelete(part);
             }
         }
         if (complete) TrySetTime(to, changedAt);
@@ -139,6 +140,17 @@ internal sealed class FileCopier(Func<bool> isRigBusy, CancellationToken token, 
     {
         const int readOnlyFileSystem = 30;
         return error is UnauthorizedAccessException || (!OperatingSystem.IsWindows() && error.HResult == readOnlyFileSystem);
+    }
+
+    /// <summary>The target cannot have a file of this name: too long, a character it does not allow, or the same as another one for it.</summary>
+    public static bool IsNameRefused(Exception error)
+    {
+        const int exists = 17, invalid = 22, tooLong = 36;
+        const int fileExists = unchecked((int)0x80070050), invalidName = unchecked((int)0x8007007B), alreadyExists = unchecked((int)0x800700B7);
+        if (error is PathTooLongException) return true;
+        return error is IOException && (OperatingSystem.IsWindows()
+            ? error.HResult is fileExists or invalidName or alreadyExists
+            : error.HResult is exists or invalid or tooLong);
     }
 
     private static void TryDelete(string path)

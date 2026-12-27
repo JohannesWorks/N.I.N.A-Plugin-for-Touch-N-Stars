@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
@@ -47,15 +48,20 @@ internal sealed class StorageSource(
         public UsbDrive Drive;
         public bool MountTried;
         public bool MountFailed;
+        public bool Ejecting;
         public bool Ejected;
     }
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
     private readonly object gate = new();
+
+    /// <summary>One after the other: what was read before a drive was ejected must not be taken over after it.</summary>
+    private readonly object reading = new();
     private readonly Dictionary<string, Known> known = new();
     private PollingSource source;
     private StorageTopic last;
     private long lastRead;
+    private string[] imageFolders = [];
     private int lastNumber;
 
     public void Start() => (source = new PollingSource(Topic, () => Task.FromResult<object>(ReadNowAndThen()), state, logWarning, this.time)).Start();
@@ -73,7 +79,12 @@ internal sealed class StorageSource(
 
     private StorageTopic Read()
     {
-        IReadOnlyList<UsbDrive> found = drives.Read();
+        lock (reading) return TakeOver(drives.Read());
+    }
+
+    private StorageTopic TakeOver(IReadOnlyList<UsbDrive> found)
+    {
+        string[] folders = found.Any(drive => drive.Path != null) ? WithoutLinks(imageFolder()) : [];
         lock (gate)
         {
             foreach (string gone in known.Keys.Except(found.Select(drive => drive.Key)).ToArray()) known.Remove(gone);
@@ -84,6 +95,8 @@ internal sealed class StorageSource(
                 {
                     known[drive.Key] = entry = new Known($"{state.Session}-{++lastNumber}", time.GetTimestamp());
                 }
+                // Unmounted already, but the job has not said yet that all is written
+                if (entry.Ejecting && drive.Path == null) continue;
                 entry.Drive = drive;
                 if (drive.Path != null)
                 {
@@ -97,6 +110,7 @@ internal sealed class StorageSource(
                 }
             }
             lastRead = time.GetTimestamp();
+            imageFolders = folders;
             return last = new StorageTopic(known.Values.Where(entry => !HoldsImages(entry.Drive)).Select(ToTopic).ToArray());
         }
     }
@@ -115,10 +129,29 @@ internal sealed class StorageSource(
         }
     }
 
-    private bool HoldsImages(UsbDrive drive)
+    private bool HoldsImages(UsbDrive drive) => drive.Path != null && imageFolders.Any(folder => CopyPlan.IsWithin(folder, drive.Path));
+
+    /// <returns>The folder as it is named, and where it really is.</returns>
+    private static string[] WithoutLinks(string folder)
     {
-        if (drive.Path == null || imageFolder() is not { Length: > 0 } folder) return false;
-        return CopyPlan.IsWithin(folder, drive.Path);
+        if (string.IsNullOrEmpty(folder)) return [];
+        // A folder in the network is on no USB drive, and asking for it can take long
+        if (folder.StartsWith(@"\\")) return [folder];
+        try
+        {
+            string full = Path.GetFullPath(folder), real = Path.GetPathRoot(full);
+            foreach (string part in full[real.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                real = Path.Combine(real, part);
+                // The target of a link can have links in its own path
+                if (new DirectoryInfo(real).ResolveLinkTarget(returnFinalTarget: true) is { } target) real = WithoutLinks(target.FullName).Last();
+            }
+            return [folder, real];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return [folder];
+        }
     }
 
     private static DriveInfoV3 ToTopic(Known entry)
@@ -148,12 +181,24 @@ internal sealed class StorageSource(
         }
     }
 
-    public void MarkEjected(string id)
+    /// <summary>Meanwhile it stays as it is in the topic and is not mounted again.</summary>
+    public void SetEjecting(string id, bool isEjecting) => Change(id, entry => entry.Ejecting = isEjecting);
+
+    public void MarkEjected(string id) => Change(id, entry =>
     {
-        lock (gate)
+        entry.Ejecting = false;
+        entry.Ejected = true;
+    });
+
+    private void Change(string id, Action<Known> change)
+    {
+        lock (reading)
         {
-            if (known.Values.FirstOrDefault(entry => entry.Id == id) is { } entry) entry.Ejected = true;
+            lock (gate)
+            {
+                if (known.Values.FirstOrDefault(entry => entry.Id == id) is { } entry) change(entry);
+            }
+            Read();
         }
-        Read();
     }
 }

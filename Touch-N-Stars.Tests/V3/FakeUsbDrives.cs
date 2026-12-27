@@ -10,6 +10,7 @@ internal sealed class FakeUsbDrives : IUsbDrives
 
     public Exception? MountFails { get; set; }
     public Exception? EjectFails { get; set; }
+    public Exception? FlushFails { get; set; }
     public int Mounted { get; private set; }
     public int Flushed { get; private set; }
 
@@ -33,7 +34,11 @@ internal sealed class FakeUsbDrives : IUsbDrives
         return MountFails != null ? Task.FromException(MountFails) : Task.CompletedTask;
     }
 
-    public void Flush(UsbDrive drive) => Flushed++;
+    public void Flush(UsbDrive drive)
+    {
+        Flushed++;
+        if (FlushFails != null) throw FlushFails;
+    }
 
     public Task EjectAsync(UsbDrive drive, CancellationToken token)
     {
