@@ -881,6 +881,74 @@ public sealed class ManualSlewTests
         Assert.Equal([.. StopPrimaryFirst, "abort"], mount.Calls);
     }
 
+    /// <summary>Lets time pass while the driver returns from nothing.</summary>
+    private void Hang(double seconds)
+    {
+        for (int i = 0; i < Math.Round(seconds * 10); i++)
+        {
+            clock.Advance(ManualSlew.WatchInterval);
+            slew.Tick();
+        }
+    }
+
+    [Fact]
+    public void A_stop_the_driver_does_not_return_from_is_sent_twice_more_soon()
+    {
+        Moving();
+        mount.Moves = true;
+        slew.Release(client, 1);
+        Assert.Single(calls);
+        Hang(0.9);
+        Assert.Single(calls);
+        Hang(0.1);
+        Assert.Equal(2, calls.Count);
+        Hang(1);
+        Assert.Equal(3, calls.Count);
+        Hang(5);
+        Assert.Equal(3, calls.Count);
+
+        // A client can still stop
+        Assert.Null(slew.Stop(client, null));
+        Assert.Equal(4, calls.Count);
+        mount.Moves = false;
+        RunCalls();
+        Assert.Contains("abort", mount.Calls);
+        Pass(1);
+        AssertIdle();
+    }
+
+    [Fact]
+    public void One_that_hangs_does_not_hold_up_the_repeats_when_the_next_one_returns()
+    {
+        Moving();
+        mount.Moves = true;
+        slew.Release(client, 1);
+        Assert.True(calls.TryDequeue(out Action? hanging));
+        Pass(1);
+        Assert.Equal(StopPrimaryFirst, mount.Calls);
+        Pass(1);
+        Assert.Equal([.. StopPrimaryFirst, .. StopPrimaryFirst], mount.Calls);
+        Pass(3);
+        Assert.Equal(4, mount.Calls.Count);
+        mount.Moves = false;
+        hanging!();
+        Pass(1);
+        AssertIdle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_stop_that_hangs_is_not_repeated_into_another_movement(bool parks)
+    {
+        Moving();
+        slew.Release(client, 1);
+        Assert.True(calls.TryDequeue(out _));
+        mount.Now = parks ? mount.Now with { ParksOrHomes = true } : mount.Now with { Target = new object() };
+        Pass(3);
+        Assert.Empty(mount.Calls);
+    }
+
     [Fact]
     public void Stop_works_when_the_state_cannot_be_read()
     {

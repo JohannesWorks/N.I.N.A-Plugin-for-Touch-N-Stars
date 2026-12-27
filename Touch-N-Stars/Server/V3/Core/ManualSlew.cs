@@ -77,7 +77,7 @@ internal sealed class ManualSlew : IDisposable
     /// <summary>Until a refused stop is sent again, between the questions whether the mount stands, and how long the axes
     /// wait for an abort that does not return.</summary>
     internal static readonly TimeSpan RetryInterval = TimeSpan.FromMilliseconds(500);
-    /// <summary>Until a stop the driver has taken is sent again because the mount still moves.</summary>
+    /// <summary>Until a stop is sent again because the mount still moves or the driver has not returned from it.</summary>
     internal static readonly TimeSpan RepeatInterval = TimeSpan.FromSeconds(1);
     internal const int MaximumRepeats = 2;
     /// <summary>Then the clients are told that the mount may still move. INDI reports a movement for 3 s after its end.</summary>
@@ -122,6 +122,9 @@ internal sealed class ManualSlew : IDisposable
         /// <summary>When the driver took the stop. NINA hides its errors, so the mount is watched until it stands.</summary>
         public TimeSpan? TakenAt;
         public int Repeats;
+        public TimeSpan SentAt;
+        /// <summary>Stops of the axes the driver has not returned from.</summary>
+        public int Unanswered;
     }
 
     /// <summary>A mount we moved was disconnected before it was seen standing.</summary>
@@ -462,6 +465,12 @@ internal sealed class ManualSlew : IDisposable
         {
             GiveUp();
         }
+        // PINS waits 5 s for the answer to a stop. One call stays free for the next stop of a client
+        else if (stopping.Unanswered > 0 && stopping.Repeats < MaximumRepeats && Now - stopping.SentAt >= RepeatInterval && connection.Stops < MaximumStopCalls - 1)
+        {
+            stopping.Repeats++;
+            SendStop(stopping);
+        }
         else if (Now >= stopping.NextAt)
         {
             if (stopping.TakenAt == null) SendStop(stopping);
@@ -605,9 +614,12 @@ internal sealed class ManualSlew : IDisposable
         if (connection.Stops >= MaximumStopCalls) return;
         stop.IsDue = false;
         stop.NextAt = TimeSpan.MaxValue;
+        stop.SentAt = Now;
+        stop.Unanswered++;
         bool taken = false;
         StartCall(true, () => taken = StopAxes(stop.FirstAxis), () =>
         {
+            stop.Unanswered--;
             if (taken) stop.TakenAt = Now;
             stop.NextAt = Now + RetryInterval;
         });

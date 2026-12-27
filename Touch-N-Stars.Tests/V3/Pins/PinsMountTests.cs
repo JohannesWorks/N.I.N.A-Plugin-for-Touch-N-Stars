@@ -118,6 +118,28 @@ public sealed class PinsMountTests
     }
 
     [Fact]
+    public async Task The_stop_is_repeated_while_PINS_still_waits_for_a_silent_INDI_driver()
+    {
+        using IndiServer server = await IndiServer.Start();
+        bool moves = false;
+        PinsMount mount = Mount(InterfaceFake.Create<ITelescope>((method, _) => method.Name == "get_Slewing" ? moves : null), false, false);
+        using var slew = new ManualSlew(mount, _ => { });
+        var client = new SlewClient(() => true, (_, _) => { });
+        Assert.Null(slew.Move(client, 1, SlewDirection.East, null));
+        await server.NextCommand();
+        moves = true;
+        await server.Report("TELESCOPE_MOTION_WE", PropertyState.Busy, "MOTION_WEST", "MOTION_EAST", "MOTION_EAST");
+
+        long released = Environment.TickCount64;
+        slew.Release(client, 1);
+        for (int i = 0; i < 3; i++) Assert.DoesNotContain(">On<", await server.NextCommand());
+        // PINS gives up the first one after 5 s
+        Assert.InRange(Environment.TickCount64 - released, 1900, 4500);
+        moves = false;
+        await server.Report("TELESCOPE_MOTION_WE", PropertyState.Idle, "MOTION_WEST", "MOTION_EAST", null);
+    }
+
+    [Fact]
     public async Task A_stop_on_a_lost_INDI_connection_is_not_taken()
     {
         using IndiServer server = await IndiServer.Start();
