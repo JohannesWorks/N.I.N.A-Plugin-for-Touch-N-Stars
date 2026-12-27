@@ -46,11 +46,11 @@ namespace TouchNStars.Server.Services
             client = new PHD2Client();
         }
 
-        public async Task<bool> ConnectAsync(string hostname = "localhost", uint instance = 1)
+        public async Task<bool> ConnectAsync(string hostname, ushort port)
         {
             lock (lockObject)
             {
-                if (client?.IsConnected == true)
+                if (client?.IsConnected == true && client.IsAt(hostname, port))
                 {
                     Logger.Debug("PHD2 already connected, skipping connection attempt");
                     return true;
@@ -62,14 +62,14 @@ namespace TouchNStars.Server.Services
                 }
                 else
                 {
-                    currentConnectionTask = ConnectInternalAsync(hostname, instance);
+                    currentConnectionTask = ConnectInternalAsync(hostname, port);
                 }
             }
 
             return await currentConnectionTask;
         }
 
-        private async Task<bool> ConnectInternalAsync(string hostname, uint instance)
+        private async Task<bool> ConnectInternalAsync(string hostname, ushort port)
         {
             return await Task.Run(() =>
             {
@@ -84,7 +84,7 @@ namespace TouchNStars.Server.Services
                     {
                         lock (lockObject)
                         {
-                            Logger.Info($"PHD2 connection attempt {attemptCount}/{maxRetries} to {hostname}, instance {instance}");
+                            Logger.Info($"PHD2 connection attempt {attemptCount}/{maxRetries} to {hostname}:{port}");
 
                             // Defensive disconnect of existing connection
                             if (client != null && client.IsConnected)
@@ -100,10 +100,8 @@ namespace TouchNStars.Server.Services
                                 }
                             }
 
-                            ushort port = (ushort)(4400 + instance - 1);
-
                             Logger.Debug($"Creating PHD2 client for {hostname}:{port}");
-                            client = new PHD2Client(hostname, instance);
+                            client = new PHD2Client(hostname, port);
 
                             Logger.Debug("Attempting PHD2 client connection");
                             client.Connect();
@@ -132,7 +130,7 @@ namespace TouchNStars.Server.Services
                         }
                         else
                         {
-                            lastError = $"Failed to connect to PHD2 at {hostname}:{4400 + instance - 1} after {maxRetries} attempts: {ex.Message}";
+                            lastError = $"Failed to connect to PHD2 at {hostname}:{port} after {maxRetries} attempts: {ex.Message}";
                             // A warning: PHD2 not running is no fault of the rig (errors raise alarms)
                             Logger.Warning($"All PHD2 connection attempts failed: {ex.Message}");
                         }

@@ -239,7 +239,7 @@ namespace TouchNStars.PHD2
     public class PHD2Client : IDisposable
     {
         private readonly string hostname;
-        private readonly uint instance;
+        private readonly ushort port;
         private PHD2Connection connection;
         private Thread workerThread;
         private volatile bool terminate;
@@ -269,22 +269,23 @@ namespace TouchNStars.PHD2
         public DarkBuildStatus DarkBuild { get; private set; } = new DarkBuildStatus();
         private SettleProgress settle;
 
-        public PHD2Client(string hostname = "localhost", uint instance = 1)
+        public PHD2Client(string hostname = "localhost", ushort port = 4400)
         {
             this.hostname = hostname;
-            this.instance = instance;
+            this.port = port;
             this.connection = new PHD2Connection();
         }
 
         public bool IsConnected => connection?.IsConnected ?? false;
 
+        public bool IsAt(string hostname, ushort port) => this.port == port && string.Equals(this.hostname, hostname, StringComparison.OrdinalIgnoreCase);
+
         public void Connect()
         {
             Disconnect();
 
-            ushort port = (ushort)(4400 + instance - 1);
             if (!connection.Connect(hostname, port))
-                throw new PHD2Exception($"Could not connect to PHD2 instance {instance} on {hostname}");
+                throw new PHD2Exception($"Could not connect to PHD2 at {hostname}:{port}");
 
             terminate = false;
             workerThread = new Thread(Worker) { IsBackground = true };

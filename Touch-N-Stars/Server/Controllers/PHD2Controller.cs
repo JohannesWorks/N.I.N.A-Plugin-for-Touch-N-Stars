@@ -2,6 +2,7 @@ using EmbedIO;
 using EmbedIO.Routing;
 using EmbedIO.WebApi;
 using NINA.Core.Utility;
+using NINA.Profile.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -98,6 +99,17 @@ public class PHD2Controller : WebApiController
     }
 
     /// <summary>
+    /// Where NINA itself looks for PHD2, unless the request names another place. "localhost" with instance 1 is what
+    /// every app before version 7 sends, whatever the profile says, so it does not count as another place.
+    /// </summary>
+    internal static (string Host, ushort Port) PHD2Address(string hostname, uint? instance, IGuiderSettings settings)
+    {
+        bool isNamed = hostname is not (null or "" or "localhost") || instance > 1;
+        if (isNamed) return (string.IsNullOrEmpty(hostname) ? "localhost" : hostname, (ushort)(4400 + (instance ?? 1) - 1));
+        return (string.IsNullOrWhiteSpace(settings.PHD2ServerUrl) ? "localhost" : settings.PHD2ServerUrl, (ushort)settings.PHD2ServerPort);
+    }
+
+    /// <summary>
     /// POST /api/phd2/connect - Connect to PHD2
     /// </summary>
     [Route(HttpVerbs.Post, "/phd2/connect")]
@@ -106,8 +118,8 @@ public class PHD2Controller : WebApiController
         try
         {
             EnsurePHD2ServicesInitialized();
-            string hostname = "localhost";
-            uint instance = 1;
+            string hostname = null;
+            uint? instance = null;
 
             try
             {
@@ -132,7 +144,8 @@ public class PHD2Controller : WebApiController
                 // Use defaults if parsing fails
             }
 
-            bool result = await phd2Service.ConnectAsync(hostname, instance);
+            var (host, port) = PHD2Address(hostname, instance, TouchNStars.Mediators.Profile.ActiveProfile.GuiderSettings);
+            bool result = await phd2Service.ConnectAsync(host, port);
 
             return new ApiResponse
             {

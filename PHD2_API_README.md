@@ -105,8 +105,8 @@ Establishes connection to PHD2 server.
 ```
 
 **Parameters:**
-- `hostname`: PHD2 server address (default: "localhost")
-- `instance`: PHD2 instance number (default: 1)
+- `hostname`, `instance`: PHD2 server address and instance number. Without them, and with `localhost` and `1`, the server
+  and the port of the active N.I.N.A. profile are used
 
 </details>
 
