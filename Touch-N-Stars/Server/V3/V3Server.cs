@@ -25,9 +25,6 @@ namespace TouchNStars.Server.V3;
 /// </summary>
 internal sealed class V3Server : IDisposable
 {
-    /// <summary>One for each of the twelve devices, and some more for everybody else.</summary>
-    private const int Threads = 32;
-
     private readonly LiveState state;
     private readonly List<ITopicSource> sources;
     private readonly Dialogs dialogs;
@@ -285,12 +282,13 @@ internal sealed class V3Server : IDisposable
     /// <summary>
     /// Many drivers block their thread until they are connected, one per device. .NET adds only about one thread a second
     /// to the few it starts with, one per processor, so connecting a whole rig would keep everybody waiting, this server
-    /// and NINA alike. It only allows them to be created at once; unused ones end again.
+    /// and NINA alike. It only allows them to be created at once; unused ones end again. Not on PINS, see
+    /// <see cref="V3Platform.MinThreads"/>.
     /// </summary>
     private static void MakeRoomForDrivers()
     {
         ThreadPool.GetMinThreads(out int workers, out int completionPorts);
-        if (workers < Threads) ThreadPool.SetMinThreads(Threads, completionPorts);
+        if (workers < V3Platform.MinThreads) ThreadPool.SetMinThreads(V3Platform.MinThreads, completionPorts);
     }
 
     public void Dispose()

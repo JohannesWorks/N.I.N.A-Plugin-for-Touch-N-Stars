@@ -17,6 +17,12 @@ internal static class V3Platform
 {
     public const string HostName = "NINA";
 
+    /// <summary>
+    /// The least threads the pool may create at once: one for each of the twelve devices, and some more for everybody else.
+    /// Many ASCOM drivers block theirs while they connect or move.
+    /// </summary>
+    public const int MinThreads = 32;
+
     /// <summary>The features a client may offer on this rig.</summary>
     public static readonly IReadOnlyDictionary<string, bool> Capabilities = new Dictionary<string, bool>
     {

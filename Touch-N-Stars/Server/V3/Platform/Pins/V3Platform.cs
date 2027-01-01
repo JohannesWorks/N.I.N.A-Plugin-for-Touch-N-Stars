@@ -19,6 +19,12 @@ internal static class V3Platform
 {
     public const string HostName = "PINS";
 
+    /// <summary>
+    /// 0 leaves the thread pool as .NET sets it up. The guide loop of PINS has a thread of its own, so a larger pool does not
+    /// help it, but on the four cores of a Raspberry Pi more busy threads would take processor time from it.
+    /// </summary>
+    public const int MinThreads = 0;
+
     /// <summary>The features a client may offer on this rig.</summary>
     public static readonly IReadOnlyDictionary<string, bool> Capabilities = new Dictionary<string, bool>
     {
